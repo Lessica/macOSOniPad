@@ -330,7 +330,10 @@ is_macos_installed() {
 }
 
 is_cellular_board() {
-    [ "${MACOSONIPAD_CELLULAR:-0}" = "1" ] && return 0
+    case "${MACOSONIPAD_CELLULAR:-}" in
+        1) return 0 ;;
+        0) return 1 ;;
+    esac
     case "${BOARD:-}" in
         j418|j421) return 0 ;;
         *) return 1 ;;
