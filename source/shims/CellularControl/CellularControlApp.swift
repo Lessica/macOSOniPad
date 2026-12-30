@@ -104,7 +104,6 @@ final class CellularStore: ObservableObject {
             controlNeedsReload = false
             ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
         } else {
-            // Mark dirty so we flush immediately when Control Center opens, AND still hint chronod now.
             controlNeedsReload = true
             ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
         }
@@ -116,7 +115,6 @@ final class CellularStore: ObservableObject {
             if st.isOn == pending.enabled || Date() >= pending.until {
                 pendingTarget = nil
             } else {
-                // Keep optimistic toggle state while basebandd finishes enable/disable.
                 effective.enabled = pending.enabled
                 if pending.enabled {
                     effective.service_active = true
@@ -149,8 +147,6 @@ final class CellularStore: ObservableObject {
     }
 
     func setEnabled(_ enabled: Bool) {
-        // Optimistically update UI across Menu Bar & Settings immediately so toggles feel instant
-        // and never snap back while basebandd tears down / starts up pdp_ip0.
         pendingTarget = (enabled: enabled, until: Date().addingTimeInterval(2.5))
         var optimistic = status
         optimistic.enabled = enabled
@@ -189,294 +185,235 @@ final class CellularStore: ObservableObject {
     }
 }
 
-private let kMenuWidth: CGFloat = 310
-private let kMenuInset: CGFloat = 14
+final class SettingsWindowController: NSObject, NSWindowDelegate {
+    private var window: NSWindow?
 
-private final class MenuHeaderView: NSView {
-    private let titleLabel: NSTextField
-    private let toggleSwitch: NSSwitch
-    private let onToggle: (Bool) -> Void
-    private var lastUserToggleAt: Date = .distantPast
-
-    init(onToggle: @escaping (Bool) -> Void) {
-        self.onToggle = onToggle
-        self.titleLabel = NSTextField(labelWithString: L("Cellular Data"))
-        self.toggleSwitch = NSSwitch()
-        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 30))
-
-        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
-        titleLabel.textColor = .labelColor
-        titleLabel.translatesAutoresizingMaskIntoConstraints = false
-
-        toggleSwitch.controlSize = .regular
-        toggleSwitch.target = self
-        toggleSwitch.action = #selector(switchChanged)
-        toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
-
-        addSubview(titleLabel)
-        addSubview(toggleSwitch)
-
-        NSLayoutConstraint.activate([
-            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: kMenuInset),
-            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            toggleSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -kMenuInset),
-            toggleSwitch.centerYAnchor.constraint(equalTo: centerYAnchor),
-            toggleSwitch.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 10),
-        ])
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    var isAnimatingUserToggle: Bool {
-        Date().timeIntervalSince(lastUserToggleAt) < 0.35
-    }
-
-    func update(status: CellularStatus, force: Bool = false) {
-        // Never overwrite NSSwitch.state while its native Liquid Glass slide animation is running.
-        if !force && Date().timeIntervalSince(lastUserToggleAt) < 0.45 {
+    func open(store: CellularStore) {
+        NSApp.activate(ignoringOtherApps: true)
+        store.refresh()
+        if let win = window {
+            store.settingsReloadNonce &+= 1
+            win.makeKeyAndOrderFront(nil)
             return
         }
-        let desired: NSControl.StateValue = status.isOn ? .on : .off
-        if toggleSwitch.state != desired {
-            toggleSwitch.state = desired
+        let root = SettingsView(store: store, onClose: { [weak self] in
+            self?.window?.close()
+        })
+        let host = NSHostingController(rootView: root)
+        let win = NSWindow(contentViewController: host)
+        win.title = L("Cellular Settings")
+        win.styleMask = [.titled, .closable]
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.layoutIfNeeded()
+        win.center()
+        win.setFrameAutosaveName("CellularSettingsWindow")
+        win.makeKeyAndOrderFront(nil)
+        window = win
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if (notification.object as? NSWindow) === window {
+            window = nil
         }
-    }
-
-    func resetTrackingState() {
-        // Cycling isEnabled cancels any gesture recognizer left incomplete if the menu closed mid-drag.
-        toggleSwitch.isEnabled = false
-        toggleSwitch.isEnabled = true
-    }
-
-    @objc private func switchChanged() {
-        lastUserToggleAt = Date()
-        onToggle(toggleSwitch.state == .on)
     }
 }
 
-private final class MenuStatusView: NSView {
-    private let badgeView = NSView()
-    private let symbolView = NSImageView()
-    private let primaryLabel = NSTextField(labelWithString: "")
-    private let secondaryLabel = NSTextField(labelWithString: "")
-    private let ratPill = NSView()
-    private let ratLabel = NSTextField(labelWithString: "")
-    private var lastStatus = CellularStatus()
+private struct MenuActionRow: View {
+    let title: String
+    let action: () -> Void
+    @State private var hovering = false
 
-    override init(frame frameRect: NSRect) {
-        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 46))
-        setupViews()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private func setupViews() {
-        badgeView.wantsLayer = true
-        badgeView.layer?.cornerRadius = 14
-        badgeView.translatesAutoresizingMaskIntoConstraints = false
-
-        symbolView.imageScaling = .scaleNone
-        symbolView.translatesAutoresizingMaskIntoConstraints = false
-        badgeView.addSubview(symbolView)
-
-        primaryLabel.font = .systemFont(ofSize: 13, weight: .medium)
-        primaryLabel.textColor = .labelColor
-        primaryLabel.lineBreakMode = .byTruncatingTail
-        primaryLabel.maximumNumberOfLines = 1
-        primaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        secondaryLabel.font = .systemFont(ofSize: 11, weight: .regular)
-        secondaryLabel.textColor = .secondaryLabelColor
-        secondaryLabel.lineBreakMode = .byTruncatingTail
-        secondaryLabel.maximumNumberOfLines = 1
-        secondaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-
-        let textStack = NSStackView(views: [primaryLabel, secondaryLabel])
-        textStack.orientation = .vertical
-        textStack.alignment = .leading
-        textStack.spacing = 2
-        textStack.translatesAutoresizingMaskIntoConstraints = false
-
-        ratPill.wantsLayer = true
-        ratPill.layer?.cornerRadius = 9
-        ratPill.translatesAutoresizingMaskIntoConstraints = false
-
-        let baseFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
-        if let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded),
-           let roundedFont = NSFont(descriptor: roundedDesc, size: 11) {
-            ratLabel.font = roundedFont
-        } else {
-            ratLabel.font = baseFont
+    var body: some View {
+        Button(action: action) {
+            HStack {
+                Text(title)
+                    .font(.system(size: 13))
+                    .foregroundStyle(.primary)
+                Spacer()
+            }
+            .padding(.horizontal, 10)
+            .frame(height: 26)
+            .background(
+                RoundedRectangle(cornerRadius: 6, style: .continuous)
+                    .fill(hovering ? Color.primary.opacity(0.10) : Color.clear)
+            )
+            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
         }
-        ratLabel.textColor = .secondaryLabelColor
-        ratLabel.translatesAutoresizingMaskIntoConstraints = false
-        ratPill.addSubview(ratLabel)
-
-        addSubview(badgeView)
-        addSubview(textStack)
-        addSubview(ratPill)
-
-        NSLayoutConstraint.activate([
-            badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: kMenuInset),
-            badgeView.centerYAnchor.constraint(equalTo: centerYAnchor),
-            badgeView.widthAnchor.constraint(equalToConstant: 28),
-            badgeView.heightAnchor.constraint(equalToConstant: 28),
-
-            symbolView.centerXAnchor.constraint(equalTo: badgeView.centerXAnchor),
-            symbolView.centerYAnchor.constraint(equalTo: badgeView.centerYAnchor),
-
-            textStack.leadingAnchor.constraint(equalTo: badgeView.trailingAnchor, constant: 10),
-            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
-            textStack.trailingAnchor.constraint(lessThanOrEqualTo: ratPill.leadingAnchor, constant: -8),
-
-            ratPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -kMenuInset),
-            ratPill.centerYAnchor.constraint(equalTo: centerYAnchor),
-            ratLabel.leadingAnchor.constraint(equalTo: ratPill.leadingAnchor, constant: 7),
-            ratLabel.trailingAnchor.constraint(equalTo: ratPill.trailingAnchor, constant: -7),
-            ratLabel.topAnchor.constraint(equalTo: ratPill.topAnchor, constant: 2),
-            ratLabel.bottomAnchor.constraint(equalTo: ratPill.bottomAnchor, constant: -2),
-        ])
+        .buttonStyle(.plain)
+        .onHover { hovering = $0 }
     }
+}
 
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyLayerColors()
-    }
+private struct MenuBarPanelView: View {
+    @ObservedObject var store: CellularStore
+    let settingsController: SettingsWindowController
+    @Environment(\.dismiss) private var dismiss
 
-    func update(status: CellularStatus) {
-        lastStatus = status
-
-        if !status.isOn {
-            primaryLabel.stringValue = L("Cellular Data")
-            secondaryLabel.stringValue = status.stateLabel
-        } else {
-            primaryLabel.stringValue = status.carrier.isEmpty ? status.stateLabel : status.localizedCarrier
-            secondaryLabel.stringValue = status.stateLabel
-        }
-
-        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        if let sym = NSImage(systemSymbolName: status.symbolName, accessibilityDescription: nil)?
-            .withSymbolConfiguration(cfg) {
-            sym.isTemplate = true
-            symbolView.image = sym
-        }
-        symbolView.contentTintColor = status.isOn ? .white : .secondaryLabelColor
-
-        ratPill.isHidden = !status.isConnected
-        if status.isConnected {
-            ratLabel.stringValue = status.rat.isEmpty ? "LTE" : status.rat
-        }
-
-        applyLayerColors()
-    }
-
-    private func applyLayerColors() {
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let badgeColor: NSColor
-            if !lastStatus.isOn {
-                badgeColor = NSColor.labelColor.withAlphaComponent(0.10)
-            } else {
-                switch lastStatus.state {
-                case "connected":
-                    badgeColor = .systemGreen
-                case "connecting", "searching", "registered":
-                    badgeColor = .systemOrange
-                case "error", "no_sim":
-                    badgeColor = .systemRed
-                default:
-                    badgeColor = NSColor.labelColor.withAlphaComponent(0.14)
+    private var enabledBinding: Binding<Bool> {
+        Binding(
+            get: { store.status.isOn },
+            set: { newValue in
+                if newValue != store.status.isOn {
+                    store.setEnabled(newValue)
                 }
             }
-            badgeView.layer?.backgroundColor = badgeColor.cgColor
-            ratPill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
-        }
-    }
-}
-
-private final class MenuDetailsView: NSView {
-    private let stack = NSStackView()
-    private let apnRow: (row: NSView, value: NSTextField)
-    private let ipRow: (row: NSView, value: NSTextField)
-    private let dnsRow: (row: NSView, value: NSTextField)
-    private let usageRow: (row: NSView, value: NSTextField)
-
-    override init(frame frameRect: NSRect) {
-        apnRow = MenuDetailsView.makeRow(label: L("APN"))
-        ipRow = MenuDetailsView.makeRow(label: L("IP Address"))
-        dnsRow = MenuDetailsView.makeRow(label: L("DNS"))
-        usageRow = MenuDetailsView.makeRow(label: L("Data Usage"))
-        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 85))
-
-        stack.orientation = .vertical
-        stack.alignment = .width
-        stack.spacing = 5
-        stack.translatesAutoresizingMaskIntoConstraints = false
-        stack.addArrangedSubview(apnRow.row)
-        stack.addArrangedSubview(ipRow.row)
-        stack.addArrangedSubview(dnsRow.row)
-        stack.addArrangedSubview(usageRow.row)
-        addSubview(stack)
-
-        NSLayoutConstraint.activate([
-            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: kMenuInset),
-            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -kMenuInset),
-            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
-            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
-        ])
+        )
     }
 
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    private static func makeRow(label: String) -> (row: NSView, value: NSTextField) {
-        let row = NSView()
-        row.translatesAutoresizingMaskIntoConstraints = false
-
-        let lbl = NSTextField(labelWithString: label)
-        lbl.font = .systemFont(ofSize: 12, weight: .regular)
-        lbl.textColor = .secondaryLabelColor
-        lbl.translatesAutoresizingMaskIntoConstraints = false
-
-        let val = NSTextField(labelWithString: "")
-        val.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
-        val.textColor = .labelColor
-        val.alignment = .right
-        val.lineBreakMode = .byTruncatingTail
-        val.maximumNumberOfLines = 1
-        val.translatesAutoresizingMaskIntoConstraints = false
-
-        row.addSubview(lbl)
-        row.addSubview(val)
-        NSLayoutConstraint.activate([
-            row.heightAnchor.constraint(equalToConstant: 16),
-            lbl.leadingAnchor.constraint(equalTo: row.leadingAnchor),
-            lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            val.trailingAnchor.constraint(equalTo: row.trailingAnchor),
-            val.centerYAnchor.constraint(equalTo: row.centerYAnchor),
-            val.leadingAnchor.constraint(greaterThanOrEqualTo: lbl.trailingAnchor, constant: 12),
-        ])
-        return (row, val)
+    private var badgeColor: Color {
+        if !store.status.isOn {
+            return Color.primary.opacity(0.10)
+        }
+        switch store.status.state {
+        case "connected":
+            return .green
+        case "connecting", "searching", "registered":
+            return .orange
+        case "error", "no_sim":
+            return .red
+        default:
+            return Color.primary.opacity(0.14)
+        }
     }
 
-    func update(status: CellularStatus) {
-        apnRow.value.stringValue = status.apn.isEmpty ? L("Automatic") : status.apn
-        ipRow.value.stringValue = status.ip4
-        let hasDNS = !status.dns1.isEmpty
-        dnsRow.row.isHidden = !hasDNS
-        if hasDNS {
-            dnsRow.value.stringValue = status.dns2.isEmpty
-                ? status.dns1
-                : "\(status.dns1), \(status.dns2)"
+    private var primaryStatusTitle: String {
+        if !store.status.isOn {
+            return L("Cellular Data")
         }
-        usageRow.value.stringValue = "↓ \(CellularIPC.formatBytes(status.rx_bytes))  ↑ \(CellularIPC.formatBytes(status.tx_bytes))"
+        return store.status.carrier.isEmpty ? store.status.stateLabel : store.status.localizedCarrier
+    }
 
-        let visibleRows: CGFloat = hasDNS ? 4 : 3
-        let height: CGFloat = 2 + (visibleRows * 16) + ((visibleRows - 1) * 5) + 8
-        if abs(frame.size.height - height) > 0.5 || abs(frame.size.width - kMenuWidth) > 0.5 {
-            setFrameSize(NSSize(width: kMenuWidth, height: height))
+    var body: some View {
+        VStack(alignment: .leading, spacing: 0) {
+            // Header row: native macOS 27 Liquid Glass Toggle inside a real keyable MenuBarExtra window
+            HStack(spacing: 10) {
+                Text(L("Cellular Data"))
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(.primary)
+                Spacer()
+                Toggle("", isOn: enabledBinding)
+                    .toggleStyle(.switch)
+                    .controlSize(.regular)
+                    .labelsHidden()
+                    .fixedSize()
+            }
+            .padding(.horizontal, 14)
+            .padding(.top, 11)
+            .padding(.bottom, 9)
+
+            Divider()
+                .padding(.horizontal, 12)
+
+            // Carrier & connection state row (clean single-field subtitle, no middle-dot joining)
+            HStack(spacing: 10) {
+                ZStack {
+                    Circle()
+                        .fill(badgeColor)
+                        .frame(width: 28, height: 28)
+                    Image(systemName: store.status.symbolName)
+                        .font(.system(size: 13, weight: .semibold))
+                        .foregroundStyle(store.status.isOn ? Color.white : Color.secondary)
+                }
+
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(primaryStatusTitle)
+                        .font(.system(size: 13, weight: .medium))
+                        .foregroundStyle(.primary)
+                        .lineLimit(1)
+                    Text(store.status.stateLabel)
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                        .lineLimit(1)
+                }
+
+                Spacer(minLength: 8)
+
+                if store.status.isConnected {
+                    Text(store.status.rat.isEmpty ? "LTE" : store.status.rat)
+                        .font(.system(size: 11, weight: .semibold, design: .rounded))
+                        .foregroundStyle(.secondary)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(
+                            Capsule()
+                                .fill(Color.primary.opacity(0.07))
+                        )
+                }
+            }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+
+            // Connected details rows: APN, IP Address, DNS, Data Usage
+            if store.status.isConnected && !store.status.ip4.isEmpty {
+                VStack(spacing: 5) {
+                    detailRow(
+                        label: L("APN"),
+                        value: store.status.apn.isEmpty ? L("Automatic") : store.status.apn
+                    )
+                    detailRow(label: L("IP Address"), value: store.status.ip4)
+                    if !store.status.dns1.isEmpty {
+                        detailRow(
+                            label: L("DNS"),
+                            value: store.status.dns2.isEmpty
+                                ? store.status.dns1
+                                : "\(store.status.dns1), \(store.status.dns2)"
+                        )
+                    }
+                    detailRow(
+                        label: L("Data Usage"),
+                        value: "↓ \(CellularIPC.formatBytes(store.status.rx_bytes))  ↑ \(CellularIPC.formatBytes(store.status.tx_bytes))"
+                    )
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+            }
+
+            Divider()
+                .padding(.horizontal, 12)
+
+            // Native macOS Control Center menu action rows
+            VStack(spacing: 2) {
+                MenuActionRow(title: L("Cellular Settings…")) {
+                    dismiss()
+                    DispatchQueue.main.async {
+                        settingsController.open(store: store)
+                    }
+                }
+                MenuActionRow(title: L("Network Settings…")) {
+                    dismiss()
+                    if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
+                        NSWorkspace.shared.open(url)
+                    }
+                }
+            }
+            .padding(.horizontal, 4)
+            .padding(.vertical, 5)
         }
+        .frame(width: 310)
+        .onAppear {
+            store.isOwnMenuOpen = true
+            store.refresh()
+        }
+        .onDisappear {
+            store.isOwnMenuOpen = false
+        }
+    }
+
+    private func detailRow(label: String, value: String) -> some View {
+        HStack(spacing: 12) {
+            Text(label)
+                .font(.system(size: 12))
+                .foregroundStyle(.secondary)
+            Spacer(minLength: 12)
+            Text(value)
+                .font(.system(size: 12).monospacedDigit())
+                .foregroundStyle(.primary)
+                .lineLimit(1)
+                .truncationMode(.tail)
+        }
+        .frame(height: 16)
     }
 }
 
@@ -520,7 +457,7 @@ struct SettingsView: View {
     // Non-scrolling native macOS System Settings grouped-card layout:
     // - Zero NSScrollView (prevents touch-drag PerfRegulatorStart abort on iPadOS kernel).
     // - Exact 14pt horizontal inset shared by section titles, row labels, dividers, and trailing controls.
-    // - Standard macOS dialog footer: Reset to Automatic (left) + Cancel / OK (right), closing on commit.
+    // - Standard macOS dialog footer: Reset to Automatic (left) + Cancel / Save (right), closing on commit.
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             settingsSection(title: L("Connection & Roaming")) {
@@ -768,164 +705,17 @@ private func menuBarSymbolImage(named name: String) -> NSImage {
     return fallback
 }
 
-final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
-    private let store = CellularStore()
-    private var cancellable: AnyCancellable?
-    private var statusItem: NSStatusItem!
-    private let menu = NSMenu()
-
-    private lazy var headerView = MenuHeaderView { [weak self] enabled in
-        self?.store.setEnabled(enabled)
-    }
-    private let statusView = MenuStatusView()
-    private let detailsView = MenuDetailsView()
-    private let detailsItem = NSMenuItem()
-    private var settingsWindow: NSWindow?
-    private var deferredDetailsWork: DispatchWorkItem?
-
-    func applicationDidFinishLaunching(_ notification: Notification) {
-        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-        if let button = statusItem.button {
-            button.image = menuBarSymbolImage(named: store.status.symbolName)
-        }
-
-        menu.delegate = self
-        menu.autoenablesItems = false
-        menu.minimumWidth = kMenuWidth
-
-        let headerItem = NSMenuItem()
-        headerItem.view = headerView
-        menu.addItem(headerItem)
-
-        menu.addItem(.separator())
-
-        let statusRowItem = NSMenuItem()
-        statusRowItem.view = statusView
-        menu.addItem(statusRowItem)
-
-        detailsItem.view = detailsView
-        detailsItem.isHidden = true
-        menu.addItem(detailsItem)
-
-        menu.addItem(.separator())
-
-        let cellularSettingsItem = NSMenuItem(
-            title: L("Cellular Settings…"),
-            action: #selector(openCellularSettings),
-            keyEquivalent: ""
-        )
-        cellularSettingsItem.target = self
-        cellularSettingsItem.isEnabled = true
-        menu.addItem(cellularSettingsItem)
-
-        let networkSettingsItem = NSMenuItem(
-            title: L("Network Settings…"),
-            action: #selector(openNetworkSettings),
-            keyEquivalent: ""
-        )
-        networkSettingsItem.target = self
-        networkSettingsItem.isEnabled = true
-        menu.addItem(networkSettingsItem)
-
-        statusItem.menu = menu
-
-        cancellable = store.$status
-            .receive(on: DispatchQueue.main)
-            .sink { [weak self] st in
-                self?.applyStatus(st)
-            }
-        applyStatus(store.status)
-    }
-
-    func menuWillOpen(_ menu: NSMenu) {
-        store.isOwnMenuOpen = true
-        deferredDetailsWork?.cancel()
-        applyStatus(store.status, forceHeader: true, allowMenuResize: true)
-        store.refresh()
-    }
-
-    func menuDidClose(_ menu: NSMenu) {
-        store.isOwnMenuOpen = false
-        deferredDetailsWork?.cancel()
-        headerView.resetTrackingState()
-    }
-
-    private func applyDetails(_ status: CellularStatus) {
-        let showDetails = status.isConnected && !status.ip4.isEmpty
-        detailsItem.isHidden = !showDetails
-        if showDetails {
-            detailsView.update(status: status)
-        }
-    }
-
-    private func applyStatus(_ status: CellularStatus, forceHeader: Bool = false, allowMenuResize: Bool = false) {
-        if let button = statusItem?.button {
-            button.image = menuBarSymbolImage(named: status.symbolName)
-        }
-        headerView.update(status: status, force: forceHeader)
-        statusView.update(status: status)
-
-        let showDetails = status.isConnected && !status.ip4.isEmpty
-        let needsResize = (detailsItem.isHidden == showDetails)
-        if !allowMenuResize && store.isOwnMenuOpen && needsResize && headerView.isAnimatingUserToggle {
-            // Let NSSwitch finish its native Liquid Glass slide animation before resizing the open NSMenu.
-            deferredDetailsWork?.cancel()
-            let work = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                self.applyDetails(self.store.status)
-            }
-            deferredDetailsWork = work
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
-        } else {
-            deferredDetailsWork?.cancel()
-            applyDetails(status)
-        }
-    }
-
-    @objc private func openCellularSettings() {
-        NSApp.activate(ignoringOtherApps: true)
-        store.refresh()
-        if let win = settingsWindow {
-            store.settingsReloadNonce &+= 1
-            win.makeKeyAndOrderFront(nil)
-            return
-        }
-        let root = SettingsView(store: store, onClose: { [weak self] in
-            self?.settingsWindow?.close()
-        })
-        let host = NSHostingController(rootView: root)
-        let win = NSWindow(contentViewController: host)
-        win.title = L("Cellular Settings")
-        win.styleMask = [.titled, .closable]
-        win.isReleasedWhenClosed = false
-        win.delegate = self
-        win.layoutIfNeeded()
-        win.center()
-        win.setFrameAutosaveName("CellularSettingsWindow")
-        win.makeKeyAndOrderFront(nil)
-        settingsWindow = win
-    }
-
-    @objc private func openNetworkSettings() {
-        if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
-            NSWorkspace.shared.open(url)
-        }
-    }
-
-    func windowWillClose(_ notification: Notification) {
-        if (notification.object as? NSWindow) === settingsWindow {
-            settingsWindow = nil
-        }
-    }
-}
-
 @main
-final class CellularControlMain {
-    private static let appDelegate = AppDelegate()
+struct CellularControlApp: App {
+    @StateObject private var store = CellularStore()
+    private let settingsController = SettingsWindowController()
 
-    static func main() {
-        let app = NSApplication.shared
-        app.delegate = appDelegate
-        app.run()
+    var body: some Scene {
+        MenuBarExtra {
+            MenuBarPanelView(store: store, settingsController: settingsController)
+        } label: {
+            Image(nsImage: menuBarSymbolImage(named: store.status.symbolName))
+        }
+        .menuBarExtraStyle(.window)
     }
 }
