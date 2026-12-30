@@ -506,6 +506,25 @@ if [ -d "$REPO/out/flashlight_control/Flashlight.app" ]; then
     cp "$REPO/out/flashlight_control/Flashlight.app/Contents/PlugIns/FlashlightControl.appex/Contents/MacOS/FlashlightControl" "$TRANSPLANTED_DIR/FlashlightControl"
 fi
 
+# Optional J418 built-in ICE19 LTE cellular stack (daemon + gestalt shim + Control Center app)
+if [ "${BOARD:-}" = "j418" ] || [ "${MACOSONIPAD_CELLULAR:-0}" = "1" ]; then
+    make -C "$REPO/shims" j418-cellular >/dev/null
+    mkdir -p "$TARGET/private/var/db/j418-cellular" \
+             "$TARGET/Library/LaunchDaemons" \
+             "$TARGET/Library/LaunchAgents" \
+             "$TARGET/Applications"
+    install -m 755 "$REPO/out/shims/basebandd" "$TARGET/private/var/db/j418-cellular/basebandd"
+    install -m 755 "$REPO/out/shims/j418_gestalt_shim.dylib" "$TARGET/private/var/db/j418-cellular/j418_gestalt_shim.dylib"
+    install -m 644 "$REPO/shims/com.macosonipad.basebandd.plist" "$TARGET/Library/LaunchDaemons/com.macosonipad.basebandd.plist"
+    if [ -d "$REPO/out/shims/Cellular Data.app" ]; then
+        rm -rf "$TARGET/Applications/CellularControl.app" "$TARGET/Applications/Cellular Data.app"
+        ditto "$REPO/out/shims/Cellular Data.app" "$TARGET/Applications/Cellular Data.app"
+        maybe_chown -R root:wheel "$TARGET/Applications/Cellular Data.app"
+        install -m 644 "$REPO/shims/CellularControl/com.macosonipad.CellularControl.plist" \
+                "$TARGET/Library/LaunchAgents/com.macosonipad.CellularControl.plist"
+    fi
+fi
+
 VOLUME_LAYOUT="${MACOSONIPAD_VOLUME_LAYOUT:-split}"
 CRYPTEX_MODE="${MACOSONIPAD_CRYPTEX:-native}"
 

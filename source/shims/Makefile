@@ -193,5 +193,29 @@ $(TOOLSDIR)/da_block_mount: ../tools/da_block_mount.c | $(TOOLSDIR)
 		-o $@ $<
 	codesign -f -s - --timestamp=none $@
 
+# Not part of `all`: J418 built-in LTE cellular stack (basebandd, gestalt shim, Control Center app).
+$(OUTDIR)/j418_modem_probe: j418_modem_probe.c | $(OUTDIR)
+	$(CC) $(CFLAGS) -framework CoreFoundation -framework IOKit -o $@ $<
+	codesign -f -s - --timestamp=none $@
+
+$(OUTDIR)/j418_gestalt_shim.dylib: j418_gestalt_shim.c | $(OUTDIR)
+	$(CC) $(CFLAGS) -dynamiclib -framework CoreFoundation -Wl,-undefined,dynamic_lookup -o $@ $<
+	codesign -f -s - --timestamp=none $@
+
+$(OUTDIR)/basebandd: j418_basebandd.c j418_sc.m j418_sc.h j418_basebandd.entitlements | $(OUTDIR)
+	$(CC) $(CFLAGS) -c j418_basebandd.c -o $(OUTDIR)/j418_basebandd.o
+	$(CC) $(CFLAGS) -fobjc-arc -c j418_sc.m -o $(OUTDIR)/j418_sc.o
+	$(CC) $(ARCH) $(MINVER) -O2 \
+		-framework CoreFoundation -framework Foundation -framework IOKit -framework SystemConfiguration \
+		-o $@ $(OUTDIR)/j418_basebandd.o $(OUTDIR)/j418_sc.o
+	@tmp=$$(mktemp) && plutil -convert xml1 -o "$$tmp" j418_basebandd.entitlements && \
+		codesign -f -s - --timestamp=none --entitlements "$$tmp" $@ && rm -f "$$tmp"
+
+$(OUTDIR)/Cellular\ Data.app: CellularControl/CellularIPC.swift CellularControl/ControlCenterSeed.swift CellularControl/CellularControlApp.swift CellularControl/WidgetExtension.swift CellularControl/Info.plist CellularControl/WidgetInfo.plist CellularControl/Widget.entitlements CellularControl/AppIcon.icon/icon.json CellularControl/AppIcon.icon/Assets/cellular.svg CellularControl/build.sh ../tools/gen_control_l10n.py | $(OUTDIR)
+	bash CellularControl/build.sh $(OUTDIR)
+
+.PHONY: j418-cellular
+j418-cellular: $(OUTDIR)/j418_modem_probe $(OUTDIR)/j418_gestalt_shim.dylib $(OUTDIR)/basebandd $(OUTDIR)/Cellular\ Data.app
+
 clean:
 	rm -rf $(OUTDIR) $(TOOLSDIR)/da_block_mount
