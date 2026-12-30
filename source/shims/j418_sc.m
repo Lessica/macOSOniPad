@@ -599,11 +599,11 @@ bool j418_if_configure_ipv6_global(const char *ifname, const char *ip6_global,
     };
     if (run_tool("/sbin/ifconfig", add_addr) != 0) return false;
 
-    // Install scoped IPv6 default route on pdp_ip0 (unscoped default is managed by configd via SCDynamicStore)
+    // Do NOT add a manual scoped default route here: it collides with configd/IPMonitor's
+    // SIOCDRADD_IN6 (EEXIST), preventing pdp_ip0 from entering XNU's ND6 default router list
+    // and blocking automatic promotion to the unscoped default IPv6 route when Wi-Fi disconnects.
     char *del_rt6[] = { "/sbin/route", "-n", "delete", "-inet6", "default", "-ifscope", (char *)ifname, NULL };
     (void)run_tool("/sbin/route", del_rt6);
-    char *add_rt6[] = { "/sbin/route", "-n", "add", "-inet6", "default", "-interface", (char *)ifname, "-ifscope", (char *)ifname, NULL };
-    (void)run_tool("/sbin/route", add_rt6);
     return true;
 }
 
