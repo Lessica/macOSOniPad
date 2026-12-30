@@ -155,11 +155,12 @@ enum CellularSignalMetrics {
         }
         rep.size = size
 
+        // NSGraphicsContext(bitmapImageRep:) already maps rep.size (pt) -> pixelsWide/High (2x);
+        // do NOT apply an extra scaleBy(2, 2) or coordinates double to 4x!
         NSGraphicsContext.saveGraphicsState()
         if let nsCtx = NSGraphicsContext(bitmapImageRep: rep) {
             NSGraphicsContext.current = nsCtx
             let ctx = nsCtx.cgContext
-            ctx.scaleBy(x: scale, y: scale)
 
             let originX = floor((size.width - barsWidth) * 0.5 * 2.0) / 2.0
             let originY: CGFloat = 1.0
