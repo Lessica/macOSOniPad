@@ -220,7 +220,7 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
 }
 
 // Matches macOS 27 Wi-Fi menu footer item highlight:
-// keeps text 100% opaque and draws a 24pt concentric rounded-rect (8pt continuous radius) overlay.
+// keeps text 100% opaque and draws a 32pt concentric rounded-rect (10pt continuous radius) overlay.
 private struct MenuSelectionRowButtonStyle: ButtonStyle {
     @Binding var hovering: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -236,11 +236,11 @@ private struct MenuSelectionRowButtonStyle: ButtonStyle {
             }
             return 0.0
         }()
-        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
+        let shape = RoundedRectangle(cornerRadius: 10, style: .continuous)
 
         configuration.label
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 32, alignment: .leading)
             .background(
                 shape
                     .fill(Color.primary.opacity(fillOpacity))
@@ -414,7 +414,7 @@ private struct MenuBarPanelView: View {
                 }
             }
             .padding(.horizontal, 6)
-            .padding(.top, 4)
+            .padding(.top, 5)
             .padding(.bottom, 6)
         }
         .frame(width: 310)
