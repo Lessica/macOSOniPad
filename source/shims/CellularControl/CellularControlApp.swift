@@ -11,6 +11,10 @@ final class CellularStore: ObservableObject {
     private let ipcQueue = DispatchQueue(label: "com.macosonipad.cellular.ipc", qos: .userInitiated)
     private var pendingTarget: (enabled: Bool, until: Date)?
     private var lastReloadedControl: (isOn: Bool, state: String)?
+    private var controlNeedsReload = false
+    private var trackingObserver: NSObjectProtocol?
+    private var pendingVisibilityReload: DispatchWorkItem?
+    var isOwnMenuOpen: Bool = false
 
     init() {
         DispatchQueue.global(qos: .utility).async {
@@ -38,12 +42,73 @@ final class CellularStore: ObservableObject {
             nil,
             .deliverImmediately
         )
+
+        // chronod blocks ControlCenter.reloadControls from background LSUIElement apps while
+        // Control Center is closed ("blocked reload request for non-visible control").
+        // Control Center posts beginMenuTrackingNotification when opened and marks its controls
+        // VisibleSettled ~110ms later — flush any pending reload right after it becomes visible.
+        trackingObserver = DistributedNotificationCenter.default().addObserver(
+            forName: NSNotification.Name("com.apple.HIToolbox.beginMenuTrackingNotification"),
+            object: nil,
+            queue: .main
+        ) { [weak self] _ in
+            self?.handleMenuTrackingBegan()
+        }
     }
 
     deinit {
         timer?.invalidate()
+        pendingVisibilityReload?.cancel()
+        if let trackingObserver {
+            DistributedNotificationCenter.default().removeObserver(trackingObserver)
+        }
         let center = CFNotificationCenterGetDarwinNotifyCenter()
         CFNotificationCenterRemoveEveryObserver(center, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    private static func isControlCenterPopupVisible() -> Bool {
+        let ccPIDs = Set(
+            NSRunningApplication.runningApplications(withBundleIdentifier: "com.apple.controlcenter")
+                .map { Int($0.processIdentifier) }
+        )
+        guard !ccPIDs.isEmpty,
+              let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]] else {
+            return false
+        }
+        for info in list {
+            guard let pid = info[kCGWindowOwnerPID as String] as? Int,
+                  ccPIDs.contains(pid),
+                  let bounds = info[kCGWindowBounds as String] as? [String: Any],
+                  let height = bounds["Height"] as? Double,
+                  height > 80
+            else { continue }
+            return true
+        }
+        return false
+    }
+
+    private func handleMenuTrackingBegan() {
+        guard controlNeedsReload, !isOwnMenuOpen else { return }
+        pendingVisibilityReload?.cancel()
+        let work = DispatchWorkItem { [weak self] in
+            guard let self, self.controlNeedsReload, !self.isOwnMenuOpen else { return }
+            guard Self.isControlCenterPopupVisible() else { return }
+            self.controlNeedsReload = false
+            ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+        }
+        pendingVisibilityReload = work
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.16, execute: work)
+    }
+
+    private func requestControlReload() {
+        if Self.isControlCenterPopupVisible() {
+            controlNeedsReload = false
+            ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+        } else {
+            // Mark dirty so we flush immediately when Control Center opens, AND still hint chronod now.
+            controlNeedsReload = true
+            ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+        }
     }
 
     private func applyFetchedStatus(_ st: CellularStatus, forceReloadControl: Bool = false) {
@@ -71,7 +136,7 @@ final class CellularStore: ObservableObject {
             lastReloadedControl!.state != newControl.state
         if controlChanged {
             lastReloadedControl = newControl
-            ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+            requestControlReload()
         }
     }
 
@@ -128,116 +193,26 @@ final class CellularStore: ObservableObject {
 private let kMenuWidth: CGFloat = 310
 private let kMenuInset: CGFloat = 14
 
-// Native-styled pill switch safe inside NSMenuItem.view:
-// Unlike AppKit's NSSwitch, it never enters a nested modal event-tracking loop inside NSMenu,
-// so menu resizing or async status refreshes can never wedge the switch.
-private final class MenuToggleControl: NSControl {
-    private static let trackWidth: CGFloat = 38
-    private static let trackHeight: CGFloat = 22
-    private static let thumbInset: CGFloat = 2
-
-    private let trackLayer = CALayer()
-    private let thumbLayer = CALayer()
-    private var _isOn: Bool = false
-
-    var isOn: Bool { _isOn }
-    var onToggle: ((Bool) -> Void)?
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: Self.trackWidth, height: Self.trackHeight)
-    }
-
-    override init(frame frameRect: NSRect) {
-        super.init(frame: NSRect(x: 0, y: 0, width: Self.trackWidth, height: Self.trackHeight))
-        wantsLayer = true
-        layer?.masksToBounds = false
-
-        trackLayer.frame = NSRect(x: 0, y: 0, width: Self.trackWidth, height: Self.trackHeight)
-        trackLayer.cornerRadius = Self.trackHeight / 2
-        trackLayer.borderWidth = 0.5
-        layer?.addSublayer(trackLayer)
-
-        let thumbSize = Self.trackHeight - Self.thumbInset * 2
-        thumbLayer.frame = NSRect(x: Self.thumbInset, y: Self.thumbInset, width: thumbSize, height: thumbSize)
-        thumbLayer.cornerRadius = thumbSize / 2
-        thumbLayer.backgroundColor = NSColor.white.cgColor
-        thumbLayer.shadowColor = NSColor.black.cgColor
-        thumbLayer.shadowOpacity = 0.22
-        thumbLayer.shadowRadius = 1.5
-        thumbLayer.shadowOffset = CGSize(width: 0, height: -0.5)
-        layer?.addSublayer(thumbLayer)
-
-        applyAppearance(animated: false)
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) { fatalError() }
-
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        applyAppearance(animated: false)
-    }
-
-    func setOn(_ on: Bool, animated: Bool) {
-        guard _isOn != on else { return }
-        _isOn = on
-        applyAppearance(animated: animated)
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        guard isEnabled else { return }
-        _isOn.toggle()
-        applyAppearance(animated: true)
-        onToggle?(_isOn)
-    }
-
-    private func applyAppearance(animated: Bool) {
-        let thumbSize = Self.trackHeight - Self.thumbInset * 2
-        let thumbX = _isOn ? (Self.trackWidth - Self.thumbInset - thumbSize) : Self.thumbInset
-        let targetFrame = CGRect(x: thumbX, y: Self.thumbInset, width: thumbSize, height: thumbSize)
-
-        effectiveAppearance.performAsCurrentDrawingAppearance {
-            let trackBg = _isOn
-                ? NSColor.controlAccentColor.cgColor
-                : NSColor.labelColor.withAlphaComponent(0.16).cgColor
-            let trackBorder = _isOn
-                ? NSColor.clear.cgColor
-                : NSColor.labelColor.withAlphaComponent(0.10).cgColor
-
-            CATransaction.begin()
-            CATransaction.setDisableActions(!animated)
-            if animated {
-                CATransaction.setAnimationDuration(0.18)
-                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
-            }
-            trackLayer.backgroundColor = trackBg
-            trackLayer.borderColor = trackBorder
-            thumbLayer.frame = targetFrame
-            CATransaction.commit()
-        }
-    }
-}
-
+// Uses the genuine macOS 27 native NSSwitch for exact system styling, while intercepting
+// mouseDown in MenuHeaderView so NSSwitch never starts a nested modal tracking loop inside
+// NSMenu (which causes NSSwitch to wedge when menu items update or resize while open).
 private final class MenuHeaderView: NSView {
     private let titleLabel: NSTextField
-    private let toggleSwitch: MenuToggleControl
+    private let toggleSwitch: NSSwitch
     private let onToggle: (Bool) -> Void
 
     init(onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
         self.titleLabel = NSTextField(labelWithString: L("Cellular Data"))
-        self.toggleSwitch = MenuToggleControl()
+        self.toggleSwitch = NSSwitch()
         super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 30))
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.textColor = .labelColor
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        toggleSwitch.onToggle = { [weak self] on in
-            self?.onToggle(on)
-        }
+        toggleSwitch.controlSize = .regular
+        toggleSwitch.isEnabled = true
         toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(titleLabel)
@@ -255,8 +230,28 @@ private final class MenuHeaderView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        let local = convert(point, from: superview)
+        return bounds.contains(local) ? self : nil
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func mouseDown(with event: NSEvent) {
+        let pt = convert(event.locationInWindow, from: nil)
+        let hitRect = toggleSwitch.frame.insetBy(dx: -8, dy: -4)
+        guard hitRect.contains(pt) else { return }
+        let nextOn = (toggleSwitch.state != .on)
+        toggleSwitch.state = nextOn ? .on : .off
+        onToggle(nextOn)
+    }
+
     func update(status: CellularStatus, animated: Bool = true) {
-        toggleSwitch.setOn(status.isOn, animated: animated)
+        _ = animated
+        let desired: NSControl.StateValue = status.isOn ? .on : .off
+        if toggleSwitch.state != desired {
+            toggleSwitch.state = desired
+        }
     }
 }
 
@@ -843,8 +838,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        store.isOwnMenuOpen = true
         applyStatus(store.status, animated: false)
         store.refresh()
+    }
+
+    func menuDidClose(_ menu: NSMenu) {
+        store.isOwnMenuOpen = false
     }
 
     private func applyStatus(_ status: CellularStatus, animated: Bool = true) {
