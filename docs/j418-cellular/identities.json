@@ -1,0 +1,53 @@
+{
+  "users": {
+    "ipad": {
+      "501": [
+        "mobile"
+      ],
+      "25": [
+        "_wireless"
+      ]
+    },
+    "mac_data_template": {
+      "25": [
+        "_installassistant"
+      ]
+    },
+    "mac_directory": {
+      "25": [
+        "_installassistant"
+      ]
+    }
+  },
+  "groups": {
+    "ipad": {
+      "25": [
+        "_wireless"
+      ],
+      "501": [
+        "mobile"
+      ]
+    },
+    "mac_data_template": {
+      "25": [
+        "_installassistant"
+      ]
+    },
+    "mac_directory": {
+      "25": [
+        "_installassistant"
+      ]
+    }
+  },
+  "ipad_launch_users": {
+    "CommCenter": "_wireless",
+    "CommCenter-noncellular": "_wireless",
+    "CommCenterMobileHelper": "mobile",
+    "abm-helper": "_wireless",
+    "WirelessRadioManager": "mobile"
+  },
+  "wireless_directory": {
+    "ipad": true,
+    "mac_data_template": false
+  }
+}

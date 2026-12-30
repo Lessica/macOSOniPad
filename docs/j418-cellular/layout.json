@@ -1,0 +1,204 @@
+{
+  "builds": [
+    "24C101",
+    "26C91"
+  ],
+  "input_kernel_sha256": "b51e4b0099eae6fcbdd0ad68303449f90815ea47a23a42a8d821750fb17ac281",
+  "readonly": true,
+  "scope": "RO and executable placement only, modeled exclusions, no linking",
+  "default_39_protected_fit": false,
+  "without_pearl_38_fit": false,
+  "reservations": 10,
+  "reserved_bytes": 86016,
+  "contiguous": {
+    "cases": 44,
+    "fits": 44,
+    "exec_free_bytes": [
+      61440
+    ],
+    "largest_free_block_bytes_min_max": [
+      32768,
+      61440
+    ]
+  },
+  "dispersed": {
+    "cases": 11,
+    "fits": 11,
+    "exec_free_bytes": [
+      61440
+    ],
+    "largest_free_block_bytes_min_max": [
+      16384,
+      16384
+    ]
+  },
+  "front_reservation": {
+    "sections_checked": 76,
+    "pool_usage_bytes": {
+      "com.apple.driver.AppleSEPCredentialManager.__TEXT": 77824,
+      "__PRELINK_INFO_tail": 2289664,
+      "com.apple.security.sandbox.__TEXT": 696320,
+      "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC": 114688,
+      "com.apple.driver.AppleSEPKeyStore.__TEXT_EXEC": 262144,
+      "com.apple.security.sandbox.__TEXT_EXEC": 237568,
+      "com.apple.driver.AppleSEPCredentialManager.__TEXT_EXEC": 323584,
+      "com.apple.driver.AppleSEPKeyStore.__TEXT": 20480
+    },
+    "assignment_ro_then_exec": {
+      "IOBluetoothFamily": [
+        "com.apple.driver.AppleSEPCredentialManager.__TEXT",
+        "__PRELINK_INFO_tail"
+      ],
+      "AppleVPCredentialManager": [
+        "com.apple.security.sandbox.__TEXT",
+        "__PRELINK_INFO_tail"
+      ],
+      "AppleVPKeyStore": [
+        "com.apple.security.sandbox.__TEXT",
+        "__PRELINK_INFO_tail"
+      ],
+      "AppleEncryptedArchive": [
+        "com.apple.driver.AppleSEPCredentialManager.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "IOBluetoothHIDDriver": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPKeyStore.__TEXT_EXEC"
+      ],
+      "AppleBluetoothHIDKeyboard": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleBluetoothMultitouch": [
+        "com.apple.driver.AppleSEPCredentialManager.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "AppleHIDMouse": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPCredentialManager.__TEXT_EXEC"
+      ],
+      "AppleBluetoothHIDMouse": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleUSBHIDMouse": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleUSBOpticalMouse": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleUSBDisplays": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "AppleUSBRealtek8153Patcher": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "AppleUSBEEM": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleUSBWCM": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleUSBUserHCI": [
+        "com.apple.driver.AppleSEPKeyStore.__TEXT",
+        "com.apple.driver.AppleSEPCredentialManager.__TEXT_EXEC"
+      ],
+      "UVCService": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleCallbackPowerSource": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "IOHIDPowerSource": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPKeyStore.__TEXT_EXEC"
+      ],
+      "AppleSyntheticGameController": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "AppleBluetoothRemote": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPKeyStore.__TEXT_EXEC"
+      ],
+      "AppleEmbeddedAudioButtonsHIDService": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleFSCompressionTypeDataless": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleDiskImagesCryptoEncoding": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "AppleDiskImagesHTTPBackingStore": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "AppleDiskImagesSparseDiskImage": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "SCSITaskUserClient": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "PPPoE": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "Sandbox": [
+        "com.apple.security.sandbox.__TEXT",
+        "__PRELINK_INFO_tail"
+      ],
+      "Quarantine": [
+        "com.apple.security.sandbox.__TEXT",
+        "__PRELINK_INFO_tail"
+      ],
+      "BootPolicy": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.ApplePearlSEPDriver.__TEXT_EXEC"
+      ],
+      "exfat": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPKeyStore.__TEXT_EXEC"
+      ],
+      "msdosfs": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPKeyStore.__TEXT_EXEC"
+      ],
+      "cd9660": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "udf": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.driver.AppleSEPCredentialManager.__TEXT_EXEC"
+      ],
+      "webdav_fs": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "ALF": [
+        "com.apple.security.sandbox.__TEXT",
+        "com.apple.security.sandbox.__TEXT_EXEC"
+      ],
+      "HFS": [
+        "com.apple.security.sandbox.__TEXT",
+        "__PRELINK_INFO_tail"
+      ]
+    },
+    "exec_free": 61440,
+    "largest_exec_remainder": 61440
+  }
+}

@@ -1,0 +1,56 @@
+{
+  "device_tree": {
+    "stock": {
+      "volumes": [
+        "xart-vol",
+        "system-vol",
+        "preboot-vol",
+        "data-vol",
+        "baseband-vol",
+        "update-vol",
+        "hardware-vol"
+      ],
+      "baseband": "baseband,i19",
+      "persistence": {
+        "mount": "/private/var/wireless/baseband_data",
+        "mode": "rw",
+        "role": 128,
+        "options": "nosuid,nodev,nobrowse"
+      }
+    },
+    "split_model": {
+      "volumes": [
+        "system-vol",
+        "preboot-vol",
+        "data-vol",
+        "vm-vol"
+      ],
+      "baseband": "baseband,i19",
+      "persistence": null
+    }
+  },
+  "package": {
+    "manifest_entry": "Firmware/ICE19-8.00.00.Release.bbfw",
+    "size": 42560691,
+    "sha256": "2c26ca96cd7fe6cf04a281c9d88419884b3c897ed258243e67a77a4a1a541565",
+    "matches_os_update_copy": true
+  },
+  "os_directories": {
+    "usr/standalone/firmware/Baseband": false,
+    "private/var/wireless/baseband_data": true
+  },
+  "string_markers_only": {
+    "libBBUpdaterDynamic.dylib": [
+      "/private/var/wireless/baseband_data",
+      "/var/wireless/baseband_data/bbfs/",
+      "/usr/standalone/firmware/Baseband/",
+      "failed changing owner of bbfs directory"
+    ],
+    "libBasebandManagerICE.dylib": [
+      "Baseband Firmware Path Not Found",
+      "Failed to get mount point",
+      "firmwareDataFolder",
+      "Successfully received ping response from baseband"
+    ]
+  }
+}

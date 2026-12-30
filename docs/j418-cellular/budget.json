@@ -1,0 +1,510 @@
+{
+  "builds": [
+    "24C101",
+    "26C91"
+  ],
+  "units": "bytes [RO, executable], before exclusions unless indicated",
+  "baseband_declared_dependencies": {
+    "com.apple.driver.AppleBasebandI19": {
+      "direct": [
+        "com.apple.driver.AppleARMPlatform",
+        "com.apple.driver.AppleEmbeddedPCIE",
+        "com.apple.driver.AppleOnboardSerial",
+        "com.apple.iokit.CoreAnalyticsFamily",
+        "com.apple.kpi.bsd",
+        "com.apple.kpi.iokit",
+        "com.apple.kpi.libkern",
+        "com.apple.kpi.mach",
+        "com.apple.kpi.private",
+        "com.apple.kpi.unsupported"
+      ],
+      "reachable": [
+        "com.apple.driver.AppleARMPlatform",
+        "com.apple.driver.AppleEmbeddedPCIE",
+        "com.apple.driver.AppleMobileFileIntegrity",
+        "com.apple.driver.AppleOnboardSerial",
+        "com.apple.driver.ApplePIODMA",
+        "com.apple.driver.ApplePMGR",
+        "com.apple.driver.IODARTFamily",
+        "com.apple.driver.mDNSOffloadUserClient-Embedded",
+        "com.apple.iokit.CoreAnalyticsFamily",
+        "com.apple.iokit.IOAccessoryManager",
+        "com.apple.iokit.IOCryptoAcceleratorFamily",
+        "com.apple.iokit.IOHIDFamily",
+        "com.apple.iokit.IONetworkingFamily",
+        "com.apple.iokit.IOPCIFamily",
+        "com.apple.iokit.IOPortFamily",
+        "com.apple.iokit.IOReportFamily",
+        "com.apple.iokit.IOSerialFamily",
+        "com.apple.iokit.IOSkywalkFamily",
+        "com.apple.iokit.IOSlowAdaptiveClockingFamily",
+        "com.apple.iokit.IOStorageFamily",
+        "com.apple.kec.corecrypto",
+        "com.apple.kext.CoreTrust",
+        "com.apple.kpi.bsd",
+        "com.apple.kpi.dsep",
+        "com.apple.kpi.iokit",
+        "com.apple.kpi.libkern",
+        "com.apple.kpi.mach",
+        "com.apple.kpi.private",
+        "com.apple.kpi.unsupported",
+        "com.apple.security.AppleImage4",
+        "com.apple.security.Image4"
+      ],
+      "without_metadata": [],
+      "candidate_conflicts": []
+    },
+    "com.apple.driver.AppleConvergedIPCBBControl": {
+      "direct": [
+        "com.apple.driver.AppleIPAppender",
+        "com.apple.driver.IOACIPCFamily",
+        "com.apple.iokit.IONetworkingFamily",
+        "com.apple.iokit.IOPCIFamily",
+        "com.apple.iokit.IOSkywalkFamily",
+        "com.apple.kpi.bsd",
+        "com.apple.kpi.iokit",
+        "com.apple.kpi.libkern",
+        "com.apple.kpi.mach",
+        "com.apple.kpi.private",
+        "com.apple.kpi.unsupported"
+      ],
+      "reachable": [
+        "com.apple.driver.AppleIPAppender",
+        "com.apple.driver.IOACIPCFamily",
+        "com.apple.driver.mDNSOffloadUserClient-Embedded",
+        "com.apple.iokit.IONetworkingFamily",
+        "com.apple.iokit.IOPCIFamily",
+        "com.apple.iokit.IOSkywalkFamily",
+        "com.apple.kpi.bsd",
+        "com.apple.kpi.iokit",
+        "com.apple.kpi.libkern",
+        "com.apple.kpi.mach",
+        "com.apple.kpi.private",
+        "com.apple.kpi.unsupported"
+      ],
+      "without_metadata": [],
+      "candidate_conflicts": []
+    }
+  },
+  "known_non_debug_reservations": {
+    "fixed": {
+      "patch_vfs_firmlinks.volfs_budget": 3072,
+      "patch_amfi_xml_entitlements_cave.xml_budget": 7168,
+      "patch_nullfs_and_nvram_boot_args.cave_budget": 4096,
+      "patch_audit_and_csrctl_cave.ext_budget": 4096,
+      "patch_audit_and_csrctl_cave.el0_fast_budget": 2048,
+      "patch_audit_and_csrctl_cave.dbt_budget": 10240,
+      "patch_audit_and_csrctl_cave.fhm_budget": 24576
+    },
+    "fallback": {
+      "patch_rosetta.code_budget": 16384,
+      "patch_audit_and_csrctl_cave.sdev_code_budget": 4096,
+      "patch_sysv_shm.code_budget": 2560
+    }
+  },
+  "no_smbfs_preserve_stockholm_after_reservations": {
+    "fixed": {
+      "raw": 55296,
+      "charged": 61440,
+      "simulation": {
+        "fits": true,
+        "exec_free_before_text_spill": [
+          0,
+          0,
+          0,
+          0,
+          86016
+        ],
+        "exec_free_final": [
+          0,
+          0,
+          0,
+          0,
+          86016
+        ]
+      }
+    },
+    "fixed_and_fallback": {
+      "raw": 78336,
+      "charged": 86016,
+      "simulation": {
+        "fits": true,
+        "exec_free_before_text_spill": [
+          0,
+          0,
+          0,
+          0,
+          61440
+        ],
+        "exec_free_final": [
+          0,
+          0,
+          0,
+          0,
+          61440
+        ]
+      }
+    }
+  },
+  "size_only_without": {
+    "smbfs": {
+      "capacity": [
+        2260992,
+        3457024
+      ],
+      "demand": [
+        794624,
+        3227648
+      ],
+      "simulation": {
+        "fits": true,
+        "exec_free_before_text_spill": [
+          0,
+          0,
+          0,
+          0,
+          147456,
+          81920
+        ],
+        "exec_free_final": [
+          0,
+          0,
+          0,
+          0,
+          147456,
+          81920
+        ]
+      },
+      "shortfall_lower_bound": 0,
+      "largest_exec_pool": 2289664,
+      "largest_exec_request": 794624
+    },
+    "HFS": {
+      "capacity": [
+        2260992,
+        3457024
+      ],
+      "demand": [
+        864256,
+        3444736
+      ],
+      "simulation": {
+        "fits": true,
+        "exec_free_before_text_spill": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          12288
+        ],
+        "exec_free_final": [
+          0,
+          0,
+          0,
+          0,
+          0,
+          12288
+        ]
+      },
+      "shortfall_lower_bound": 0,
+      "largest_exec_pool": 2289664,
+      "largest_exec_request": 794624
+    },
+    "udf,cd9660,webdav_fs,PPPoE,msdosfs": {
+      "capacity": [
+        2260992,
+        3457024
+      ],
+      "demand": [
+        872448,
+        3448832
+      ],
+      "simulation": {
+        "fits": false,
+        "first_unplaced": "HFS",
+        "section": 1
+      },
+      "shortfall_lower_bound": 0,
+      "largest_exec_pool": 2289664,
+      "largest_exec_request": 794624
+    }
+  },
+  "smbfs_dependents_in_pack": [],
+  "no_smbfs_preserve_stockholm": {
+    "capacity": [
+      2244608,
+      3375104
+    ],
+    "demand": [
+      794624,
+      3227648
+    ],
+    "simulation": {
+      "fits": true,
+      "exec_free_before_text_spill": [
+        0,
+        0,
+        0,
+        0,
+        147456
+      ],
+      "exec_free_final": [
+        0,
+        0,
+        0,
+        0,
+        147456
+      ]
+    },
+    "shortfall_lower_bound": 0,
+    "largest_exec_pool": 2289664,
+    "largest_exec_request": 794624
+  },
+  "requests": {
+    "IOBluetoothFamily": [
+      61440,
+      249856
+    ],
+    "AppleVPCredentialManager": [
+      118784,
+      507904
+    ],
+    "AppleVPKeyStore": [
+      110592,
+      794624
+    ],
+    "AppleEncryptedArchive": [
+      4096,
+      8192
+    ],
+    "IOBluetoothHIDDriver": [
+      32768,
+      73728
+    ],
+    "AppleBluetoothHIDKeyboard": [
+      4096,
+      4096
+    ],
+    "AppleBluetoothMultitouch": [
+      12288,
+      32768
+    ],
+    "AppleHIDMouse": [
+      4096,
+      12288
+    ],
+    "AppleBluetoothHIDMouse": [
+      4096,
+      8192
+    ],
+    "AppleUSBHIDMouse": [
+      4096,
+      8192
+    ],
+    "AppleUSBOpticalMouse": [
+      4096,
+      4096
+    ],
+    "AppleUSBDisplays": [
+      4096,
+      12288
+    ],
+    "AppleUSBRealtek8153Patcher": [
+      12288,
+      24576
+    ],
+    "AppleUSBEEM": [
+      4096,
+      12288
+    ],
+    "AppleUSBWCM": [
+      4096,
+      4096
+    ],
+    "AppleUSBUserHCI": [
+      20480,
+      106496
+    ],
+    "UVCService": [
+      4096,
+      4096
+    ],
+    "AppleCallbackPowerSource": [
+      8192,
+      20480
+    ],
+    "IOHIDPowerSource": [
+      8192,
+      40960
+    ],
+    "AppleSyntheticGameController": [
+      8192,
+      24576
+    ],
+    "AppleBluetoothRemote": [
+      12288,
+      40960
+    ],
+    "AppleEmbeddedAudioButtonsHIDService": [
+      4096,
+      4096
+    ],
+    "AppleFSCompressionTypeDataless": [
+      4096,
+      8192
+    ],
+    "AppleDiskImagesCryptoEncoding": [
+      4096,
+      12288
+    ],
+    "AppleDiskImagesHTTPBackingStore": [
+      4096,
+      16384
+    ],
+    "AppleDiskImagesSparseDiskImage": [
+      4096,
+      8192
+    ],
+    "SCSITaskUserClient": [
+      4096,
+      24576
+    ],
+    "PPPoE": [
+      4096,
+      16384
+    ],
+    "Sandbox": [
+      188416,
+      356352
+    ],
+    "Quarantine": [
+      8192,
+      45056
+    ],
+    "BootPolicy": [
+      4096,
+      12288
+    ],
+    "exfat": [
+      8192,
+      49152
+    ],
+    "msdosfs": [
+      8192,
+      57344
+    ],
+    "cd9660": [
+      8192,
+      24576
+    ],
+    "udf": [
+      24576,
+      204800
+    ],
+    "webdav_fs": [
+      4096,
+      28672
+    ],
+    "ALF": [
+      8192,
+      28672
+    ],
+    "smbfs": [
+      126976,
+      552960
+    ],
+    "HFS": [
+      57344,
+      335872
+    ]
+  },
+  "pools": {
+    "prelink_less_stub": [
+      0,
+      2289664
+    ],
+    "com.apple.driver.AppleSEPCredentialManager": [
+      77824,
+      323584
+    ],
+    "com.apple.driver.AppleSEPKeyStore": [
+      20480,
+      262144
+    ],
+    "com.apple.security.sandbox": [
+      2084864,
+      237568
+    ],
+    "com.apple.driver.AppleConvergedIPCBBControl": [
+      65536,
+      425984
+    ],
+    "com.apple.driver.ApplePearlSEPDriver": [
+      61440,
+      262144
+    ],
+    "com.apple.driver.AppleBasebandI19": [
+      20480,
+      106496
+    ],
+    "com.apple.driver.AppleStockholmControl": [
+      16384,
+      81920
+    ]
+  },
+  "all_candidates": {
+    "capacity": [
+      2347008,
+      3989504
+    ],
+    "demand": [
+      921600,
+      3780608
+    ],
+    "simulation": {
+      "fits": true,
+      "exec_free_before_text_spill": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        20480,
+        106496,
+        81920
+      ],
+      "exec_free_final": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        20480,
+        106496,
+        81920
+      ]
+    },
+    "shortfall_lower_bound": 0,
+    "largest_exec_pool": 2289664,
+    "largest_exec_request": 794624
+  },
+  "preserve_baseband": {
+    "capacity": [
+      2260992,
+      3457024
+    ],
+    "demand": [
+      921600,
+      3780608
+    ],
+    "simulation": {
+      "fits": false,
+      "first_unplaced": "HFS",
+      "section": 1
+    },
+    "shortfall_lower_bound": 323584,
+    "largest_exec_pool": 2289664,
+    "largest_exec_request": 794624
+  }
+}

@@ -1,0 +1,491 @@
+{
+  "extra_if_ice_and_k": [
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterKCommandDrivers.dylib",
+    "/System/Library/Frameworks/WirelessInsights.framework/WirelessInsights",
+    "/System/Library/PrivateFrameworks/ABMHelper.framework/ABMHelper",
+    "/System/Library/PrivateFrameworks/AppleSARHelper.framework/AppleSARHelper",
+    "/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices",
+    "/System/Library/PrivateFrameworks/BasebandTraceHelper.framework/BasebandTraceHelper",
+    "/System/Library/PrivateFrameworks/TelephonyXPCServer.framework/TelephonyXPCServer",
+    "/usr/lib/libARIServer.dylib",
+    "/usr/lib/libBasebandCommandDrivers.dylib",
+    "/usr/lib/libBasebandManagerICE.dylib",
+    "/usr/lib/libBasebandSharedServices.dylib",
+    "/usr/lib/libETLDIAGLoggingDynamic.dylib",
+    "/usr/lib/libETLDMCDynamic.dylib",
+    "/usr/lib/libICEClient.dylib",
+    "/usr/lib/libWISSupport.dylib"
+  ],
+  "hypothetical_ice_roots": [
+    "/usr/lib/libBasebandManagerICE.dylib",
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterKCommandDrivers.dylib"
+  ],
+  "ipad": {
+    "build": "24C101",
+    "direct_count": {
+      "strong": 102,
+      "weak": 56
+    },
+    "launch": {
+      "LaunchDaemons/com.apple.CommCenter-noncellular.plist": {
+        "Label": "com.apple.CommCenter",
+        "ProgramArguments": [
+          "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
+        ],
+        "UserName": "_wireless",
+        "_LimitLoadFromDeviceTree": "baseband",
+        "services": [
+          "com.apple.aps.CommCenter",
+          "com.apple.basebandd.xpc",
+          "com.apple.commcenter.ari.rt.xpc",
+          "com.apple.commcenter.atcs.xpc",
+          "com.apple.commcenter.coretelephony.xpc",
+          "com.apple.commcenter.cupolicy.xpc",
+          "com.apple.commcenter.mobile-helper-cbupdateservice",
+          "com.apple.commcenter.oswatchdog",
+          "com.apple.commcenter.tmk.xpc",
+          "com.apple.commcenter.xpc",
+          "com.apple.usernotifications.delegate.com.apple.SIMSetupUIService",
+          "com.apple.usernotifications.delegate.com.apple.SOSBuddy",
+          "com.apple.usernotifications.delegate.com.apple.telephony.BasebandServicesNotification"
+        ]
+      },
+      "LaunchDaemons/com.apple.CommCenter.plist": {
+        "Label": "com.apple.CommCenter",
+        "ProgramArguments": [
+          "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter"
+        ],
+        "UserName": "_wireless",
+        "_LimitLoadToDeviceTree": "baseband",
+        "services": [
+          "com.apple.CellularPlanDaemon.xpc",
+          "com.apple.aps.CommCenter",
+          "com.apple.aps.CommCenter.webpush",
+          "com.apple.basebandd.xpc",
+          "com.apple.commcenter.ari.rt.xpc",
+          "com.apple.commcenter.atcs.xpc",
+          "com.apple.commcenter.carrierspace.xpc",
+          "com.apple.commcenter.coretelephony.xpc",
+          "com.apple.commcenter.cupolicy.xpc",
+          "com.apple.commcenter.mobile-helper-cbupdateservice",
+          "com.apple.commcenter.oswatchdog",
+          "com.apple.commcenter.tmk.xpc",
+          "com.apple.commcenter.xpc",
+          "com.apple.usernotifications.delegate.com.apple.SIMSetupUIService",
+          "com.apple.usernotifications.delegate.com.apple.SOSBuddy",
+          "com.apple.usernotifications.delegate.com.apple.telephony.BasebandServicesNotification"
+        ]
+      },
+      "LaunchDaemons/com.apple.CommCenterMobileHelper.plist": {
+        "Label": "com.apple.CommCenterMobileHelper",
+        "ProgramArguments": [
+          "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenterMobileHelper"
+        ],
+        "UserName": "mobile",
+        "services": [
+          "com.apple.abm.helper.mobile",
+          "com.apple.commcenter.mobile-helper",
+          "com.apple.commcenter.mobile-helper-rest",
+          "com.apple.commcenter.mobile-helper-xpc"
+        ]
+      },
+      "LaunchDaemons/com.apple.CommCenterRootHelper.plist": {
+        "Label": "com.apple.CommCenterRootHelper",
+        "ProgramArguments": [
+          "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenterRootHelper"
+        ],
+        "services": [
+          "com.apple.abm.cache-delete",
+          "com.apple.abm.helper.root",
+          "com.apple.commcenter.root-helper",
+          "com.apple.commcenter.root-helper-xpc"
+        ]
+      },
+      "LaunchDaemons/com.apple.WirelessRadioManager.plist": {
+        "Label": "com.apple.WirelessRadioManager",
+        "ProgramArguments": [
+          "/usr/sbin/WirelessRadioManagerd"
+        ],
+        "UserName": "mobile",
+        "services": [
+          "com.apple.WirelessCoexManager"
+        ]
+      },
+      "LaunchDaemons/com.apple.abm-helper.plist": {
+        "Label": "com.apple.abm-helper",
+        "Program": "/System/Library/PrivateFrameworks/ABMHelper.framework/Support/abm-helper",
+        "UserName": "_wireless",
+        "services": [
+          "com.apple.abm.helper.wireless"
+        ]
+      },
+      "LaunchDaemons/com.apple.carrierutilitiesd.plist": {
+        "Label": "com.apple.carrierutilitiesd",
+        "ProgramArguments": [
+          "/usr/local/libexec/carrierutilitiesd"
+        ],
+        "UserName": "root",
+        "services": [
+          "com.apple.carrierFeedbackd.xpc",
+          "com.apple.carrierPartnerUtilitiesSettingsd.xpc",
+          "com.apple.fieldTestMenud.xpc",
+          "com.apple.mobileCBPd.xpc"
+        ]
+      }
+    },
+    "unresolved_on_self": []
+  },
+  "ipad_markers": {
+    "ApplePDPHelper": [
+      "AppleConvergedIPCPDPManager",
+      "AppleCellularDataPlane",
+      "pdp_ip%u"
+    ],
+    "libIOACIPCBB.dylib": [
+      "AppleCellularDataPlaneNotification"
+    ],
+    "libTelephonyBasebandDynamic.dylib": [
+      "AppleBaseband",
+      "AppleConvergedIPCICEBBControl"
+    ]
+  },
+  "ipad_selected_images": {
+    "AppleBasebandManager": {
+      "path_strings": [
+        "/usr/lib/libBasebandManager.dylib",
+        "/usr/lib/libBasebandManagerDAL.dylib",
+        "/usr/lib/libBasebandManagerICE.dylib"
+      ],
+      "strong": [
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "/System/Library/Frameworks/Foundation.framework/Foundation",
+        "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libTelephonyCapabilities.dylib",
+        "/usr/lib/libTelephonyUtilDynamic.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libobjc.A.dylib"
+      ]
+    },
+    "libBasebandManagerICE.dylib": {
+      "path_strings": [],
+      "strong": [
+        "/System/Library/Frameworks/AudioToolbox.framework/AudioToolbox",
+        "/System/Library/Frameworks/CallKit.framework/CallKit",
+        "/System/Library/Frameworks/CoreBluetooth.framework/CoreBluetooth",
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "/System/Library/Frameworks/Foundation.framework/Foundation",
+        "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit",
+        "/System/Library/Frameworks/NetworkExtension.framework/NetworkExtension",
+        "/System/Library/Frameworks/UserNotifications.framework/UserNotifications",
+        "/System/Library/Frameworks/WirelessInsights.framework/WirelessInsights",
+        "/System/Library/PrivateFrameworks/ABMHelper.framework/ABMHelper",
+        "/System/Library/PrivateFrameworks/AppleBasebandManager.framework/AppleBasebandManager",
+        "/System/Library/PrivateFrameworks/AppleConvergedFirmwareUpdater.framework/AppleConvergedFirmwareUpdater",
+        "/System/Library/PrivateFrameworks/ApplePDPHelper.framework/ApplePDPHelper",
+        "/System/Library/PrivateFrameworks/AppleSARHelper.framework/AppleSARHelper",
+        "/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices",
+        "/System/Library/PrivateFrameworks/BasebandTraceHelper.framework/BasebandTraceHelper",
+        "/System/Library/PrivateFrameworks/CacheDelete.framework/CacheDelete",
+        "/System/Library/PrivateFrameworks/CoreAccessories.framework/CoreAccessories",
+        "/System/Library/PrivateFrameworks/CoreAnalytics.framework/CoreAnalytics",
+        "/System/Library/PrivateFrameworks/CoreWiFi.framework/CoreWiFi",
+        "/System/Library/PrivateFrameworks/MobileActivation.framework/MobileActivation",
+        "/System/Library/PrivateFrameworks/MobileAsset.framework/MobileAsset",
+        "/System/Library/PrivateFrameworks/SoftLinking.framework/SoftLinking",
+        "/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+        "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient",
+        "/usr/lib/libARI.dylib",
+        "/usr/lib/libARIServer.dylib",
+        "/usr/lib/libBBUpdaterDynamic.dylib",
+        "/usr/lib/libBasebandCommandDrivers.dylib",
+        "/usr/lib/libBasebandServicesRestResources.dylib",
+        "/usr/lib/libBasebandSharedServices.dylib",
+        "/usr/lib/libKTLDynamic.dylib",
+        "/usr/lib/libPCITransport.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libTelephonyBasebandDynamic.dylib",
+        "/usr/lib/libTelephonyCapabilities.dylib",
+        "/usr/lib/libTelephonyDebugDynamic.dylib",
+        "/usr/lib/libTelephonyIOKitDynamic.dylib",
+        "/usr/lib/libTelephonyUtilDynamic.dylib",
+        "/usr/lib/libamsupport.dylib",
+        "/usr/lib/libc++.1.dylib",
+        "/usr/lib/libobjc.A.dylib",
+        "/usr/lib/libprotobuf-lite.dylib",
+        "/usr/lib/libprotobuf.dylib"
+      ]
+    },
+    "libCommCenterCommandDrivers.dylib": {
+      "path_strings": [
+        "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterKCommandDrivers.dylib"
+      ],
+      "strong": [
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterBase.dylib",
+        "/System/Library/Frameworks/Foundation.framework/Foundation",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libTelephonyCapabilities.dylib",
+        "/usr/lib/libTelephonyUtilDynamic.dylib",
+        "/usr/lib/libc++.1.dylib"
+      ]
+    },
+    "libCommCenterKCommandDrivers.dylib": {
+      "path_strings": [],
+      "strong": [
+        "/System/Library/Frameworks/CoreFoundation.framework/CoreFoundation",
+        "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterBase.dylib",
+        "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterCommandDrivers.dylib",
+        "/usr/lib/libARI.dylib",
+        "/usr/lib/libICEClient.dylib",
+        "/usr/lib/libSystem.B.dylib",
+        "/usr/lib/libTelephonyCapabilities.dylib",
+        "/usr/lib/libTelephonyUtilDynamic.dylib",
+        "/usr/lib/libc++.1.dylib"
+      ]
+    }
+  },
+  "ipad_strong_unmatched_on_mac": [
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/CTParser.framework/CTParser",
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterMCommandDrivers.dylib",
+    "/System/Library/PrivateFrameworks/AppleBasebandManager.framework/AppleBasebandManager",
+    "/System/Library/PrivateFrameworks/AppleBasebandServices.framework/AppleBasebandServices",
+    "/System/Library/PrivateFrameworks/ApplePDPHelper.framework/ApplePDPHelper",
+    "/System/Library/PrivateFrameworks/CTCarrierSpace.framework/CTCarrierSpace",
+    "/System/Library/PrivateFrameworks/CellularPlanManager.framework/CellularPlanManager",
+    "/System/Library/PrivateFrameworks/DataMigration.framework/DataMigration",
+    "/System/Library/PrivateFrameworks/MobileActivation.framework/MobileActivation",
+    "/System/Library/PrivateFrameworks/MobileWiFi.framework/MobileWiFi",
+    "/System/Library/PrivateFrameworks/SetupAssistant.framework/SetupAssistant",
+    "/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+    "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient",
+    "/usr/lib/CarrierBundleUtilities.dylib",
+    "/usr/lib/libARI.dylib",
+    "/usr/lib/libBBUpdaterDynamic.dylib",
+    "/usr/lib/libETLDynamic.dylib",
+    "/usr/lib/libHSFilerDynamic.dylib",
+    "/usr/lib/libRemoteTelephonyTransport.dylib",
+    "/usr/lib/libTelephonyBasebandDynamic.dylib",
+    "/usr/lib/liblockdown.dylib",
+    "/usr/lib/libprotobuf-lite.dylib",
+    "/usr/lib/libprotobuf.dylib"
+  ],
+  "mac": {
+    "build": "26C91",
+    "direct_count": {
+      "strong": 52,
+      "weak": 7
+    },
+    "launch": {
+      "LaunchAgents/com.apple.CommCenter-osx.plist": {
+        "Label": "com.apple.CommCenter",
+        "ProgramArguments": [
+          "/System/Library/Frameworks/CoreTelephony.framework/Support/CommCenter",
+          "-L"
+        ],
+        "services": [
+          "com.apple.aps.CommCenter",
+          "com.apple.commcenter.atcs.xpc",
+          "com.apple.commcenter.coretelephony.xpc",
+          "com.apple.commcenter.oswatchdog",
+          "com.apple.commcenter.xpc",
+          "com.apple.private.alloy.thumper.keys-idswake"
+        ]
+      },
+      "LaunchDaemons/com.apple.WirelessRadioManager-osx.plist": {
+        "Label": "com.apple.WirelessRadioManager",
+        "ProgramArguments": [
+          "/usr/sbin/WirelessRadioManagerd"
+        ],
+        "services": [
+          "com.apple.WirelessCoexManager",
+          "com.apple.WirelessRadioManager"
+        ]
+      }
+    },
+    "unresolved_on_self": []
+  },
+  "mac_other_paths_normalized": [
+    "/System/Library/PrivateFrameworks/WirelessDiagnostics.framework/Libraries/libprotobuf-lite.dylib",
+    "/System/Library/PrivateFrameworks/WirelessDiagnostics.framework/Libraries/libprotobuf.dylib",
+    "/System/iOSSupport/System/Library/PrivateFrameworks/ManagedConfiguration.framework/ManagedConfiguration",
+    "/System/iOSSupport/System/Library/PrivateFrameworks/NanoRegistry.framework/NanoRegistry"
+  ],
+  "unmatched_graph": {
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/CTParser.framework/CTParser": [],
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterKCommandDrivers.dylib": [
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libICEClient.dylib"
+    ],
+    "/System/Library/Frameworks/CoreTelephony.framework/Support/libCommCenterMCommandDrivers.dylib": [],
+    "/System/Library/Frameworks/WirelessInsights.framework/WirelessInsights": [
+      "/usr/lib/libWISSupport.dylib",
+      "/usr/lib/libprotobuf-lite.dylib"
+    ],
+    "/System/Library/PrivateFrameworks/ABMHelper.framework/ABMHelper": [
+      "/System/Library/PrivateFrameworks/AppleBasebandManager.framework/AppleBasebandManager",
+      "/System/Library/PrivateFrameworks/AppleBasebandServices.framework/AppleBasebandServices",
+      "/System/Library/PrivateFrameworks/BasebandTraceHelper.framework/BasebandTraceHelper",
+      "/System/Library/PrivateFrameworks/ManagedConfiguration.framework/ManagedConfiguration",
+      "/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+      "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient",
+      "/System/Library/PrivateFrameworks/TelephonyXPCServer.framework/TelephonyXPCServer",
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libBBUpdaterDynamic.dylib",
+      "/usr/lib/libBasebandCommandDrivers.dylib",
+      "/usr/lib/libETLDIAGLoggingDynamic.dylib",
+      "/usr/lib/libETLDMCDynamic.dylib",
+      "/usr/lib/libETLDynamic.dylib",
+      "/usr/lib/libETLEFSDumpDynamic.dylib",
+      "/usr/lib/libICEClient.dylib",
+      "/usr/lib/libKTLDynamic.dylib",
+      "/usr/lib/libPCITransport.dylib",
+      "/usr/lib/libTelephonyBasebandDynamic.dylib"
+    ],
+    "/System/Library/PrivateFrameworks/AppleBasebandManager.framework/AppleBasebandManager": [
+      "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient"
+    ],
+    "/System/Library/PrivateFrameworks/AppleBasebandServices.framework/AppleBasebandServices": [],
+    "/System/Library/PrivateFrameworks/ApplePDPHelper.framework/ApplePDPHelper": [
+      "/usr/lib/libIOACIPCBB.dylib"
+    ],
+    "/System/Library/PrivateFrameworks/AppleSARHelper.framework/AppleSARHelper": [],
+    "/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices": [],
+    "/System/Library/PrivateFrameworks/BasebandTraceHelper.framework/BasebandTraceHelper": [
+      "/System/Library/PrivateFrameworks/AppleBasebandManager.framework/AppleBasebandManager",
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libBasebandCommandDrivers.dylib",
+      "/usr/lib/libPCITransport.dylib",
+      "/usr/lib/libTelephonyBasebandDynamic.dylib"
+    ],
+    "/System/Library/PrivateFrameworks/CTCarrierSpace.framework/CTCarrierSpace": [],
+    "/System/Library/PrivateFrameworks/CellularPlanManager.framework/CellularPlanManager": [],
+    "/System/Library/PrivateFrameworks/DataMigration.framework/DataMigration": [],
+    "/System/Library/PrivateFrameworks/ManagedConfiguration.framework/ManagedConfiguration": [
+      "/System/Library/PrivateFrameworks/NanoRegistry.framework/NanoRegistry",
+      "/System/Library/PrivateFrameworks/UserManagementLayout.framework/UserManagementLayout",
+      "/usr/lib/liblockdown.dylib"
+    ],
+    "/System/Library/PrivateFrameworks/MobileActivation.framework/MobileActivation": [],
+    "/System/Library/PrivateFrameworks/MobileBackup.framework/MobileBackup": [
+      "/System/Library/PrivateFrameworks/ManagedConfiguration.framework/ManagedConfiguration",
+      "/usr/lib/liblockdown.dylib"
+    ],
+    "/System/Library/PrivateFrameworks/MobileWiFi.framework/MobileWiFi": [],
+    "/System/Library/PrivateFrameworks/NanoRegistry.framework/NanoRegistry": [],
+    "/System/Library/PrivateFrameworks/SetupAssistant.framework/SetupAssistant": [
+      "/System/Library/PrivateFrameworks/ManagedConfiguration.framework/ManagedConfiguration",
+      "/System/Library/PrivateFrameworks/MobileBackup.framework/MobileBackup",
+      "/System/Library/PrivateFrameworks/MobileWiFi.framework/MobileWiFi"
+    ],
+    "/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices": [],
+    "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient": [],
+    "/System/Library/PrivateFrameworks/TelephonyXPCServer.framework/TelephonyXPCServer": [],
+    "/System/Library/PrivateFrameworks/UserManagementLayout.framework/UserManagementLayout": [],
+    "/usr/lib/CarrierBundleUtilities.dylib": [],
+    "/usr/lib/libARI.dylib": [],
+    "/usr/lib/libARIServer.dylib": [
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libPCITransport.dylib"
+    ],
+    "/usr/lib/libBBUpdaterDynamic.dylib": [
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libETLDLOADDynamic.dylib",
+      "/usr/lib/libETLDynamic.dylib",
+      "/usr/lib/libETLEFSDumpDynamic.dylib",
+      "/usr/lib/libETLSAHDynamic.dylib",
+      "/usr/lib/libHDLCDynamic.dylib",
+      "/usr/lib/libKTLDynamic.dylib",
+      "/usr/lib/libPCITransport.dylib",
+      "/usr/lib/libTelephonyBasebandDynamic.dylib"
+    ],
+    "/usr/lib/libBasebandCommandDrivers.dylib": [
+      "/usr/lib/libBasebandSharedServices.dylib"
+    ],
+    "/usr/lib/libBasebandManagerICE.dylib": [
+      "/System/Library/Frameworks/WirelessInsights.framework/WirelessInsights",
+      "/System/Library/PrivateFrameworks/ABMHelper.framework/ABMHelper",
+      "/System/Library/PrivateFrameworks/AppleBasebandManager.framework/AppleBasebandManager",
+      "/System/Library/PrivateFrameworks/ApplePDPHelper.framework/ApplePDPHelper",
+      "/System/Library/PrivateFrameworks/AppleSARHelper.framework/AppleSARHelper",
+      "/System/Library/PrivateFrameworks/BacklightServices.framework/BacklightServices",
+      "/System/Library/PrivateFrameworks/BasebandTraceHelper.framework/BasebandTraceHelper",
+      "/System/Library/PrivateFrameworks/MobileActivation.framework/MobileActivation",
+      "/System/Library/PrivateFrameworks/SpringBoardServices.framework/SpringBoardServices",
+      "/System/Library/PrivateFrameworks/TelephonyXPCClient.framework/TelephonyXPCClient",
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libARIServer.dylib",
+      "/usr/lib/libBBUpdaterDynamic.dylib",
+      "/usr/lib/libBasebandCommandDrivers.dylib",
+      "/usr/lib/libBasebandSharedServices.dylib",
+      "/usr/lib/libKTLDynamic.dylib",
+      "/usr/lib/libPCITransport.dylib",
+      "/usr/lib/libTelephonyBasebandDynamic.dylib",
+      "/usr/lib/libprotobuf-lite.dylib",
+      "/usr/lib/libprotobuf.dylib"
+    ],
+    "/usr/lib/libBasebandSharedServices.dylib": [],
+    "/usr/lib/libETLDIAGLoggingDynamic.dylib": [
+      "/usr/lib/libETLDMCDynamic.dylib",
+      "/usr/lib/libETLDynamic.dylib"
+    ],
+    "/usr/lib/libETLDLOADDynamic.dylib": [
+      "/usr/lib/libETLDynamic.dylib",
+      "/usr/lib/libHDLCDynamic.dylib"
+    ],
+    "/usr/lib/libETLDMCDynamic.dylib": [
+      "/usr/lib/libETLDynamic.dylib",
+      "/usr/lib/libHDLCDynamic.dylib"
+    ],
+    "/usr/lib/libETLDynamic.dylib": [
+      "/usr/lib/libHDLCDynamic.dylib"
+    ],
+    "/usr/lib/libETLEFSDumpDynamic.dylib": [
+      "/usr/lib/libETLDynamic.dylib"
+    ],
+    "/usr/lib/libETLSAHDynamic.dylib": [
+      "/usr/lib/libETLDLOADDynamic.dylib",
+      "/usr/lib/libETLDynamic.dylib"
+    ],
+    "/usr/lib/libHDLCDynamic.dylib": [],
+    "/usr/lib/libHSFilerDynamic.dylib": [
+      "/usr/lib/libARI.dylib",
+      "/usr/lib/libKTLDynamic.dylib",
+      "/usr/lib/libPCITransport.dylib",
+      "/usr/lib/libTelephonyBasebandDynamic.dylib"
+    ],
+    "/usr/lib/libICEClient.dylib": [
+      "/usr/lib/libARI.dylib"
+    ],
+    "/usr/lib/libIOACIPC.dylib": [],
+    "/usr/lib/libIOACIPCBB.dylib": [
+      "/usr/lib/libIOACIPC.dylib"
+    ],
+    "/usr/lib/libKTLDynamic.dylib": [
+      "/usr/lib/libARI.dylib"
+    ],
+    "/usr/lib/libPCITransport.dylib": [],
+    "/usr/lib/libRemoteTelephonyTransport.dylib": [],
+    "/usr/lib/libTelephonyBasebandDynamic.dylib": [],
+    "/usr/lib/libWISSupport.dylib": [
+      "/usr/lib/libprotobuf-lite.dylib"
+    ],
+    "/usr/lib/liblockdown.dylib": [],
+    "/usr/lib/libprotobuf-lite.dylib": [],
+    "/usr/lib/libprotobuf.dylib": []
+  },
+  "unmatched_indirect": [
+    "/System/Library/PrivateFrameworks/ManagedConfiguration.framework/ManagedConfiguration",
+    "/System/Library/PrivateFrameworks/MobileBackup.framework/MobileBackup",
+    "/System/Library/PrivateFrameworks/NanoRegistry.framework/NanoRegistry",
+    "/System/Library/PrivateFrameworks/UserManagementLayout.framework/UserManagementLayout",
+    "/usr/lib/libETLDLOADDynamic.dylib",
+    "/usr/lib/libETLEFSDumpDynamic.dylib",
+    "/usr/lib/libETLSAHDynamic.dylib",
+    "/usr/lib/libHDLCDynamic.dylib",
+    "/usr/lib/libIOACIPC.dylib",
+    "/usr/lib/libIOACIPCBB.dylib",
+    "/usr/lib/libKTLDynamic.dylib",
+    "/usr/lib/libPCITransport.dylib"
+  ]
+}
