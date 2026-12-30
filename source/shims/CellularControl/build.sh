@@ -3,6 +3,9 @@ set -euo pipefail
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 REPO_SRC="$(cd "$SCRIPT_DIR/../.." && pwd)"
 OUTDIR="${1:-$REPO_SRC/out/shims}"
+# actool works in a background process with its own current directory, so relative paths go astray
+mkdir -p "$OUTDIR"
+OUTDIR="$(cd "$OUTDIR" && pwd)"
 APP="$OUTDIR/Cellular Data.app"
 APPEX="$APP/Contents/PlugIns/CellularControlWidget.appex"
 BUILD="$OUTDIR/cellular_control_build"
