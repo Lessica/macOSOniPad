@@ -743,7 +743,6 @@ static void poll_radio_signal(void) {
             // IBINetLtecellInfoList at +0x58: byte[0]=count (<=32), entries at +4 stride 48,
             // entry[0..3]==0 is serving cell, byte[0x1e]=RSRP raw (dbm = raw - 141).
             const uint8_t *lte = field(rsp, 0x58);
-            bool found = false;
             if (lte) {
                 uint8_t count = lte[0];
                 if (count > 32) count = 32;
@@ -755,21 +754,8 @@ static void poll_radio_signal(void) {
                         uint8_t raw = e[0x1e];
                         if (raw > 0 && raw != 0x63 && raw <= 98) {
                             update_signal_measurement(3, (int)raw - 141, "poll-lte");
-                            found = true;
                             break;
                         }
-                    }
-                }
-            }
-            if (!found) {
-                // Fallback: UMTS cell list at +0x50 or GSM cell list at +0x48
-                const uint8_t *umts = field(rsp, 0x50);
-                if (umts && umts[0] > 0 && umts[0] <= 32) {
-                    const uint8_t *e = umts + 4;
-                    uint32_t cell_type = 0;
-                    memcpy(&cell_type, e, 4);
-                    if (cell_type == 0 && e[0x18] > 0 && e[0x18] != 0x63) {
-                        update_signal_measurement(2, (int)e[0x18] - 121, "poll-umts");
                     }
                 }
             }

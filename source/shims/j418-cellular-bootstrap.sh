@@ -132,5 +132,13 @@ if ! have_all; then
     trap - EXIT INT TERM
 fi
 
+# Keep run.log bounded across boots (rotate once > 2 MiB)
+if [ -f "$BASE/run.log" ]; then
+    log_sz="$(stat -f%z "$BASE/run.log" 2>/dev/null || echo 0)"
+    if [ "$log_sz" -gt 2097152 ]; then
+        mv -f "$BASE/run.log" "$BASE/run.log.prev" 2>/dev/null || true
+    fi
+fi
+
 export DYLD_INSERT_LIBRARIES="$BASE/j418_gestalt_shim.dylib"
 exec "$BASE/basebandd" "$@"

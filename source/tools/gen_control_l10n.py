@@ -5,7 +5,7 @@
   - Rotation Lock   (host app + Control Center widget)
 
 Usage:
-  gen_control_l10n.py <target: cellular|flashlight|rotation> <resources_dir> [<resources_dir2> ...]
+  gen_control_l10n.py <target: cellular|flashlight|rotation|keyboard> <resources_dir> [<resources_dir2> ...]
 """
 import os
 import pathlib
@@ -1090,7 +1090,7 @@ def write_strings_file(path: pathlib.Path, pairs: list[tuple[str, str]]) -> None
 
 def main() -> int:
     if len(sys.argv) < 3 or sys.argv[1] not in TARGETS:
-        print(f"usage: {sys.argv[0]} <cellular|flashlight|rotation> <resources_dir> [...]", file=sys.stderr)
+        print(f"usage: {sys.argv[0]} <cellular|flashlight|rotation|keyboard> <resources_dir> [...]", file=sys.stderr)
         return 2
     target = TARGETS[sys.argv[1]]
     name_key = target["display_name_key"]

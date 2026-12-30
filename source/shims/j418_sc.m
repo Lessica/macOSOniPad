@@ -30,9 +30,6 @@ static SCDynamicStoreRef gStore = NULL;
 static J418ServiceActiveCallback gActiveCb = NULL;
 static bool gLastKnownActive = true;
 static bool gSuppressPrefsCb = false;
-static char gConnectedIP4[64] = {0};
-static char gConnectedDNS1[64] = {0};
-static char gConnectedDNS2[64] = {0};
 
 static io_connect_t gRootPort = IO_OBJECT_NULL;
 static IONotificationPortRef gPowerNotifyPort = NULL;
@@ -108,7 +105,7 @@ bool j418_config_save(const J418CellularConfig *cfg) {
         if (!plist) return false;
         NSString *tmpPath = @J418_CELLULAR_PREFS_PATH ".tmp";
         if (![plist writeToFile:tmpPath atomically:NO]) return false;
-        chmod([tmpPath UTF8String], 0644);
+        chmod([tmpPath UTF8String], 0600);
         if (rename([tmpPath UTF8String], J418_CELLULAR_PREFS_PATH) != 0) {
             unlink([tmpPath UTF8String]);
             return false;
@@ -125,8 +122,7 @@ static bool sc_read_service_active_locked(SCPreferencesRef prefs) {
     return !(inactive && [inactive boolValue]);
 }
 
-static bool sc_ensure_service_exists(const char *opt_ip4, const char *opt_dns1, const char *opt_dns2,
-                                     int set_active_override, bool *out_active) {
+static bool sc_ensure_service_exists(int set_active_override, bool *out_active) {
     @autoreleasepool {
         SCPreferencesRef prefs = SCPreferencesCreate(NULL, CFSTR("com.macosonipad.basebandd"), NULL);
         if (!prefs) return false;
@@ -211,8 +207,6 @@ static bool sc_ensure_service_exists(const char *opt_ip4, const char *opt_dns1, 
             }
         }
 
-        (void)opt_ip4; (void)opt_dns1; (void)opt_dns2;
-
         if (dirty) {
             SCPreferencesPathSetValue(prefs, (__bridge CFStringRef)svcPath, (__bridge CFDictionaryRef)svc);
         }
@@ -267,7 +261,7 @@ static void sc_prefs_callback(SCPreferencesRef prefs, SCPreferencesNotification 
             if (gActiveCb) gActiveCb(active);
         } else {
             // Keep IPConfiguration disabled on pdp_ip0 if someone toggles TCP/IP in Network pane
-            sc_ensure_service_exists(NULL, NULL, NULL, -1, NULL);
+            sc_ensure_service_exists(-1, NULL);
         }
     }
 }
@@ -275,7 +269,7 @@ static void sc_prefs_callback(SCPreferencesRef prefs, SCPreferencesNotification 
 bool j418_sc_init(dispatch_queue_t queue, J418ServiceActiveCallback on_active_changed, bool *out_initial_active) {
     gActiveCb = on_active_changed;
     bool active = true;
-    sc_ensure_service_exists(NULL, NULL, NULL, -1, &active);
+    sc_ensure_service_exists(-1, &active);
     gLastKnownActive = active;
     if (out_initial_active) *out_initial_active = active;
 
@@ -298,7 +292,7 @@ bool j418_sc_is_service_active(void) {
 
 void j418_sc_set_service_active(bool active) {
     bool cur = active;
-    sc_ensure_service_exists(NULL, NULL, NULL, active ? 1 : 0, &cur);
+    sc_ensure_service_exists(active ? 1 : 0, &cur);
     gLastKnownActive = cur;
 }
 
@@ -308,14 +302,10 @@ void j418_sc_publish_connected(const char *ip4, const char *ip6_ll,
     (void)ip6_ll;
     (void)mtu;
     @autoreleasepool {
-        strlcpy(gConnectedIP4, ip4 ? ip4 : "", sizeof(gConnectedIP4));
-        strlcpy(gConnectedDNS1, dns1 ? dns1 : "", sizeof(gConnectedDNS1));
-        strlcpy(gConnectedDNS2, dns2 ? dns2 : "", sizeof(gConnectedDNS2));
         if (!gStore) gStore = SCDynamicStoreCreate(NULL, CFSTR("com.macosonipad.basebandd"), NULL, NULL);
         if (!gStore) return;
 
-        // Keep SCPreferences Manual IP synced for System Settings -> Network display
-        sc_ensure_service_exists(ip4, dns1, dns2, -1, NULL);
+        sc_ensure_service_exists(-1, NULL);
 
         NSString *kLink = [NSString stringWithFormat:@"State:/Network/Interface/%@/Link", kIfName];
         NSString *kLQ   = [NSString stringWithFormat:@"State:/Network/Interface/%@/LinkQuality", kIfName];
@@ -350,9 +340,6 @@ void j418_sc_publish_connected(const char *ip4, const char *ip6_ll,
 }
 
 void j418_sc_publish_disconnected(void) {
-    gConnectedIP4[0] = '\0';
-    gConnectedDNS1[0] = '\0';
-    gConnectedDNS2[0] = '\0';
     @autoreleasepool {
         if (!gStore) return;
         NSString *kLink = [NSString stringWithFormat:@"State:/Network/Interface/%@/Link", kIfName];

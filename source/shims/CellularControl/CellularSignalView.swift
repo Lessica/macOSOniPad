@@ -135,15 +135,35 @@ enum CellularSignalMetrics {
         return CGFloat(1.0 - (inv * inv * inv) / 2.0)
     }
 
-    /// Renders a crisp Retina macOS template NSImage for the menu bar.
+    /// Renders a crisp @2x Retina bitmap-backed macOS template NSImage for the menu bar.
     static func renderMenuBarTemplateImage(heights: [CGFloat], alphas: [CGFloat], slashProgress: CGFloat) -> NSImage {
         let size = menuBarSize
-        let img = NSImage(size: size, flipped: false) { _ in
-            guard let ctx = NSGraphicsContext.current?.cgContext else { return false }
+        let scale: CGFloat = 2.0
+        guard let rep = NSBitmapImageRep(
+            bitmapDataPlanes: nil,
+            pixelsWide: Int(size.width * scale),
+            pixelsHigh: Int(size.height * scale),
+            bitsPerSample: 8,
+            samplesPerPixel: 4,
+            hasAlpha: true,
+            isPlanar: false,
+            colorSpaceName: .deviceRGB,
+            bytesPerRow: 0,
+            bitsPerPixel: 0
+        ) else {
+            return NSImage(size: size)
+        }
+        rep.size = size
+
+        NSGraphicsContext.saveGraphicsState()
+        if let nsCtx = NSGraphicsContext(bitmapImageRep: rep) {
+            NSGraphicsContext.current = nsCtx
+            let ctx = nsCtx.cgContext
+            ctx.scaleBy(x: scale, y: scale)
+
             let originX = floor((size.width - barsWidth) * 0.5 * 2.0) / 2.0
             let originY: CGFloat = 1.0
 
-            ctx.saveGState()
             for i in 0..<barCount {
                 let h = max(restingHeight * 0.85, heights[i])
                 let a = max(0.0, min(1.0, alphas[i]))
@@ -163,7 +183,6 @@ enum CellularSignalMetrics {
                     y: p0.y + (p1.y - p0.y) * slashProgress
                 )
 
-                // Knockout gap carved cleanly through the bars
                 ctx.setBlendMode(.clear)
                 ctx.setLineCap(.round)
                 ctx.setLineWidth(3.1)
@@ -172,7 +191,6 @@ enum CellularSignalMetrics {
                 ctx.addLine(to: endPt)
                 ctx.strokePath()
 
-                // Foreground template slash stroke
                 ctx.setBlendMode(.normal)
                 ctx.setStrokeColor(NSColor.black.withAlphaComponent(min(1.0, slashProgress)).cgColor)
                 ctx.setLineCap(.round)
@@ -182,17 +200,33 @@ enum CellularSignalMetrics {
                 ctx.addLine(to: endPt)
                 ctx.strokePath()
             }
-            ctx.restoreGState()
-            return true
         }
+        NSGraphicsContext.restoreGraphicsState()
+
+        let img = NSImage(size: size)
+        img.addRepresentation(rep)
         img.isTemplate = true
         img.accessibilityDescription = L("Cellular Data")
         return img
     }
+
+    static let searchingFrameCount = 24
+    static let searchingFrameInterval: TimeInterval = cycleDuration / Double(searchingFrameCount)
+    static let searchingFrames: [NSImage] = (0..<searchingFrameCount).map { idx in
+        let elapsed = (Double(idx) / Double(searchingFrameCount)) * cycleDuration
+        var h = [CGFloat](repeating: restingHeight, count: barCount)
+        var a = [CGFloat](repeating: inactiveAlpha, count: barCount)
+        for i in 0..<barCount {
+            let w = searchingWaveFactor(bar: i, elapsed: elapsed)
+            h[i] = restingHeight + w * (searchPeakHeight - restingHeight)
+            a[i] = inactiveAlpha + w * (searchPeakAlpha - inactiveAlpha)
+        }
+        return renderMenuBarTemplateImage(heights: h, alphas: a, slashProgress: 0.0)
+    }
 }
 
-/// Drives smooth 30fps menu bar template icon animations ONLY during searching or mode transitions;
-/// invalidates its timer immediately when settled so steady-state CPU usage is 0%.
+/// Drives smooth 20fps menu bar template icon animations ONLY during searching or mode transitions;
+/// uses pre-rendered frames during searching and invalidates its timer immediately when settled (0% idle CPU).
 final class CellularMenuBarIconAnimator: ObservableObject {
     @Published private(set) var image: NSImage
 
@@ -207,6 +241,7 @@ final class CellularMenuBarIconAnimator: ObservableObject {
     private var transitionStart: CFTimeInterval?
 
     private var searchEpoch: CFTimeInterval = CACurrentMediaTime()
+    private var lastSearchFrameIdx: Int = -1
     private var timer: Timer?
 
     init(initialMode: CellularSignalMode = .off) {
@@ -220,7 +255,9 @@ final class CellularMenuBarIconAnimator: ObservableObject {
         self.fromHeights = h
         self.fromAlphas = a
         self.fromSlash = s
-        self.image = CellularSignalMetrics.renderMenuBarTemplateImage(heights: h, alphas: a, slashProgress: s)
+        self.image = initialMode == .searching
+            ? CellularSignalMetrics.searchingFrames[0]
+            : CellularSignalMetrics.renderMenuBarTemplateImage(heights: h, alphas: a, slashProgress: s)
         if initialMode == .searching {
             startTimer()
         }
@@ -239,6 +276,7 @@ final class CellularMenuBarIconAnimator: ObservableObject {
         fromAlphas = currentAlphas
         fromSlash = currentSlash
         transitionStart = now
+        lastSearchFrameIdx = -1
 
         if newMode == .searching && mode != .searching {
             searchEpoch = now
@@ -250,7 +288,7 @@ final class CellularMenuBarIconAnimator: ObservableObject {
 
     private func startTimer() {
         guard timer == nil else { return }
-        let t = Timer(timeInterval: 1.0 / 30.0, repeats: true) { [weak self] _ in
+        let t = Timer(timeInterval: CellularSignalMetrics.searchingFrameInterval, repeats: true) { [weak self] _ in
             self?.tick()
         }
         RunLoop.main.add(t, forMode: .common)
@@ -269,8 +307,12 @@ final class CellularMenuBarIconAnimator: ObservableObject {
         var targetA = CellularSignalMetrics.targetAlphas(for: mode)
         let targetSlash: CGFloat = (mode == .off) ? 1.0 : 0.0
 
+        var searchFrameIdx: Int?
         if mode == .searching {
             let elapsed = now - searchEpoch
+            let frac = elapsed.truncatingRemainder(dividingBy: CellularSignalMetrics.cycleDuration) / CellularSignalMetrics.cycleDuration
+            let norm = frac < 0 ? frac + 1.0 : frac
+            searchFrameIdx = Int(norm * Double(CellularSignalMetrics.searchingFrameCount)) % CellularSignalMetrics.searchingFrameCount
             for i in 0..<CellularSignalMetrics.barCount {
                 let w = CellularSignalMetrics.searchingWaveFactor(bar: i, elapsed: elapsed)
                 targetH[i] = CellularSignalMetrics.restingHeight + w * (CellularSignalMetrics.searchPeakHeight - CellularSignalMetrics.restingHeight)
@@ -301,11 +343,18 @@ final class CellularMenuBarIconAnimator: ObservableObject {
             currentSlash = targetSlash
         }
 
-        image = CellularSignalMetrics.renderMenuBarTemplateImage(
-            heights: currentHeights,
-            alphas: currentAlphas,
-            slashProgress: currentSlash
-        )
+        if mode == .searching && !stillTransitioning, let idx = searchFrameIdx {
+            if idx != lastSearchFrameIdx {
+                lastSearchFrameIdx = idx
+                image = CellularSignalMetrics.searchingFrames[idx]
+            }
+        } else {
+            image = CellularSignalMetrics.renderMenuBarTemplateImage(
+                heights: currentHeights,
+                alphas: currentAlphas,
+                slashProgress: currentSlash
+            )
+        }
 
         if mode != .searching && !stillTransitioning {
             stopTimer()
