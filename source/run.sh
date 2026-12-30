@@ -872,20 +872,23 @@ cmd_fetch_cellular_ticket() {
     printf 'This step runs a ~3-second official Apple activation handshake while the iPad is booted\n'
     printf 'in stock iPadOS, extracts WildcardTicket to %s (mode 0600),\n' "$dst"
     printf 'and immediately restores iPadOS to Activated with zero data loss.\n\n'
-    printf 'Before continuing (on your iPad in stock iPadOS):\n'
-    printf '  1. Boot into stock iPadOS, unlock the screen, and connect to this Mac via USB.\n'
+    printf 'Before continuing:\n'
+    printf '  1. Make sure this Mac has internet access (to reach albert.apple.com) and your iPad\n'
+    printf '     has a SIM card inserted.\n'
+    printf '  2. Boot the iPad into stock iPadOS, unlock the screen, and connect to this Mac via USB.\n'
     printf '     Tap "Trust This Computer" if prompted.\n'
-    printf '  2. Temporarily turn OFF Find My iPad (required by Apple Activation Lock during\n'
+    printf '  3. Temporarily turn OFF Find My iPad (required by Apple Activation Lock during\n'
     printf '     the 3-second re-activation handshake):\n'
     printf '       Settings -> [Your Name] -> Find My -> Find My iPad -> Off\n'
-    printf '     (You can turn Find My iPad right back ON as soon as this step finishes.)\n'
+    printf '     (No data is erased; you can turn Find My iPad right back ON afterward.\n'
+    printf '     If interrupted mid-step, simply connect to Wi-Fi on the iPad to re-activate.)\n'
 
     if ! "$PYTHON" -c "import pymobiledevice3" >/dev/null 2>&1; then
         info "Installing pymobiledevice3 into $REPO/.venv (first-time cellular setup)..."
         if [ -x "$REPO/.venv/bin/pip" ]; then
-            "$REPO/.venv/bin/pip" install -q pymobiledevice3
+            "$REPO/.venv/bin/pip" install -q pymobiledevice3 || warn "Failed to install pymobiledevice3 — check internet access and retry."
         else
-            "$PYTHON" -m pip install -q pymobiledevice3
+            "$PYTHON" -m pip install -q pymobiledevice3 || warn "Failed to install pymobiledevice3 — check internet access and retry."
         fi
     fi
 
