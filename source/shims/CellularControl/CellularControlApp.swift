@@ -1,11 +1,16 @@
 import AppKit
 import Combine
+import QuartzCore
 import SwiftUI
 import WidgetKit
 
 final class CellularStore: ObservableObject {
     @Published var status = CellularStatus()
+    @Published var settingsReloadNonce: Int = 0
     private var timer: Timer?
+    private let ipcQueue = DispatchQueue(label: "com.macosonipad.cellular.ipc", qos: .userInitiated)
+    private var pendingTarget: (enabled: Bool, until: Date)?
+    private var lastReloadedControl: (isOn: Bool, state: String)?
 
     init() {
         DispatchQueue.global(qos: .utility).async {
@@ -41,28 +46,65 @@ final class CellularStore: ObservableObject {
         CFNotificationCenterRemoveEveryObserver(center, Unmanaged.passUnretained(self).toOpaque())
     }
 
+    private func applyFetchedStatus(_ st: CellularStatus, forceReloadControl: Bool = false) {
+        var effective = st
+        if let pending = pendingTarget {
+            if st.isOn == pending.enabled || Date() >= pending.until {
+                pendingTarget = nil
+            } else {
+                // Keep optimistic toggle state while basebandd finishes enable/disable.
+                effective.enabled = pending.enabled
+                if pending.enabled {
+                    effective.service_active = true
+                }
+            }
+        }
+
+        if self.status != effective {
+            self.status = effective
+        }
+
+        let newControl = (isOn: st.isOn, state: st.state)
+        let controlChanged = forceReloadControl ||
+            lastReloadedControl == nil ||
+            lastReloadedControl!.isOn != newControl.isOn ||
+            lastReloadedControl!.state != newControl.state
+        if controlChanged {
+            lastReloadedControl = newControl
+            ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+        }
+    }
+
     func refresh() {
-        DispatchQueue.global(qos: .userInitiated).async {
+        ipcQueue.async { [weak self] in
             let st = CellularIPC.fetchStatus()
             DispatchQueue.main.async {
-                let controlChanged = (self.status.isOn != st.isOn) || (self.status.state != st.state)
-                if self.status != st {
-                    self.status = st
-                }
-                if controlChanged {
-                    ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
-                }
+                self?.applyFetchedStatus(st)
             }
         }
     }
 
     func setEnabled(_ enabled: Bool) {
-        DispatchQueue.global(qos: .userInitiated).async {
+        // Optimistically update UI across Menu Bar & Settings immediately so toggles feel instant
+        // and never snap back while basebandd tears down / starts up pdp_ip0.
+        pendingTarget = (enabled: enabled, until: Date().addingTimeInterval(2.5))
+        var optimistic = status
+        optimistic.enabled = enabled
+        if enabled {
+            optimistic.service_active = true
+            if optimistic.state == "disabled" {
+                optimistic.state = "connecting"
+            }
+        } else {
+            optimistic.state = "disabled"
+        }
+        status = optimistic
+
+        ipcQueue.async { [weak self] in
             _ = CellularIPC.sendCommand(enabled ? "enable" : "disable")
             let st = CellularIPC.fetchStatus()
             DispatchQueue.main.async {
-                self.status = st
-                ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+                self?.applyFetchedStatus(st, forceReloadControl: true)
             }
         }
     }
@@ -71,14 +113,14 @@ final class CellularStore: ObservableObject {
         let a = apn.trimmingCharacters(in: .whitespacesAndNewlines)
         let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
         let p = password.trimmingCharacters(in: .whitespacesAndNewlines)
-        DispatchQueue.global(qos: .userInitiated).async {
+        ipcQueue.async { [weak self] in
             if roamingChanged {
                 _ = CellularIPC.sendCommand("set-roaming \(allowRoaming ? 1 : 0)")
             }
             if apnChanged {
                 _ = CellularIPC.sendCommand("set-apn \(a.isEmpty ? "-" : a) \(ipFamily) \(u.isEmpty ? "-" : u) \(p.isEmpty ? "-" : p) \(authType)")
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.refresh() }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self?.refresh() }
         }
     }
 }
@@ -86,24 +128,116 @@ final class CellularStore: ObservableObject {
 private let kMenuWidth: CGFloat = 310
 private let kMenuInset: CGFloat = 14
 
+// Native-styled pill switch safe inside NSMenuItem.view:
+// Unlike AppKit's NSSwitch, it never enters a nested modal event-tracking loop inside NSMenu,
+// so menu resizing or async status refreshes can never wedge the switch.
+private final class MenuToggleControl: NSControl {
+    private static let trackWidth: CGFloat = 38
+    private static let trackHeight: CGFloat = 22
+    private static let thumbInset: CGFloat = 2
+
+    private let trackLayer = CALayer()
+    private let thumbLayer = CALayer()
+    private var _isOn: Bool = false
+
+    var isOn: Bool { _isOn }
+    var onToggle: ((Bool) -> Void)?
+
+    override var intrinsicContentSize: NSSize {
+        NSSize(width: Self.trackWidth, height: Self.trackHeight)
+    }
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: NSRect(x: 0, y: 0, width: Self.trackWidth, height: Self.trackHeight))
+        wantsLayer = true
+        layer?.masksToBounds = false
+
+        trackLayer.frame = NSRect(x: 0, y: 0, width: Self.trackWidth, height: Self.trackHeight)
+        trackLayer.cornerRadius = Self.trackHeight / 2
+        trackLayer.borderWidth = 0.5
+        layer?.addSublayer(trackLayer)
+
+        let thumbSize = Self.trackHeight - Self.thumbInset * 2
+        thumbLayer.frame = NSRect(x: Self.thumbInset, y: Self.thumbInset, width: thumbSize, height: thumbSize)
+        thumbLayer.cornerRadius = thumbSize / 2
+        thumbLayer.backgroundColor = NSColor.white.cgColor
+        thumbLayer.shadowColor = NSColor.black.cgColor
+        thumbLayer.shadowOpacity = 0.22
+        thumbLayer.shadowRadius = 1.5
+        thumbLayer.shadowOffset = CGSize(width: 0, height: -0.5)
+        layer?.addSublayer(thumbLayer)
+
+        applyAppearance(animated: false)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyAppearance(animated: false)
+    }
+
+    func setOn(_ on: Bool, animated: Bool) {
+        guard _isOn != on else { return }
+        _isOn = on
+        applyAppearance(animated: animated)
+    }
+
+    override func mouseDown(with event: NSEvent) {
+        guard isEnabled else { return }
+        _isOn.toggle()
+        applyAppearance(animated: true)
+        onToggle?(_isOn)
+    }
+
+    private func applyAppearance(animated: Bool) {
+        let thumbSize = Self.trackHeight - Self.thumbInset * 2
+        let thumbX = _isOn ? (Self.trackWidth - Self.thumbInset - thumbSize) : Self.thumbInset
+        let targetFrame = CGRect(x: thumbX, y: Self.thumbInset, width: thumbSize, height: thumbSize)
+
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let trackBg = _isOn
+                ? NSColor.controlAccentColor.cgColor
+                : NSColor.labelColor.withAlphaComponent(0.16).cgColor
+            let trackBorder = _isOn
+                ? NSColor.clear.cgColor
+                : NSColor.labelColor.withAlphaComponent(0.10).cgColor
+
+            CATransaction.begin()
+            CATransaction.setDisableActions(!animated)
+            if animated {
+                CATransaction.setAnimationDuration(0.18)
+                CATransaction.setAnimationTimingFunction(CAMediaTimingFunction(name: .easeInEaseOut))
+            }
+            trackLayer.backgroundColor = trackBg
+            trackLayer.borderColor = trackBorder
+            thumbLayer.frame = targetFrame
+            CATransaction.commit()
+        }
+    }
+}
+
 private final class MenuHeaderView: NSView {
     private let titleLabel: NSTextField
-    private let toggleSwitch: NSSwitch
+    private let toggleSwitch: MenuToggleControl
     private let onToggle: (Bool) -> Void
 
     init(onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
         self.titleLabel = NSTextField(labelWithString: L("Cellular Data"))
-        self.toggleSwitch = NSSwitch()
+        self.toggleSwitch = MenuToggleControl()
         super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 30))
 
         titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
         titleLabel.textColor = .labelColor
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
-        toggleSwitch.controlSize = .regular
-        toggleSwitch.target = self
-        toggleSwitch.action = #selector(switchChanged)
+        toggleSwitch.onToggle = { [weak self] on in
+            self?.onToggle(on)
+        }
         toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(titleLabel)
@@ -121,15 +255,8 @@ private final class MenuHeaderView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    func update(status: CellularStatus) {
-        let desired: NSControl.StateValue = status.isOn ? .on : .off
-        if toggleSwitch.state != desired {
-            toggleSwitch.state = desired
-        }
-    }
-
-    @objc private func switchChanged() {
-        onToggle(toggleSwitch.state == .on)
+    func update(status: CellularStatus, animated: Bool = true) {
+        toggleSwitch.setOn(status.isOn, animated: animated)
     }
 }
 
@@ -363,7 +490,6 @@ struct SettingsView: View {
     @ObservedObject var store: CellularStore
     let onClose: () -> Void
 
-    @State private var enabled = true
     @State private var apn = ""
     @State private var username = ""
     @State private var password = ""
@@ -372,12 +498,22 @@ struct SettingsView: View {
     @State private var allowRoaming = false
 
     // Original values captured on open so clicking Save without edits never triggers a reconnect.
-    @State private var origEnabled = true
     @State private var origApn = ""
     @State private var origUsername = ""
     @State private var origAuthType: UInt32 = 0
     @State private var origIpFamily: UInt32 = 3
     @State private var origAllowRoaming = false
+
+    private var liveEnabledBinding: Binding<Bool> {
+        Binding(
+            get: { store.status.isOn },
+            set: { newValue in
+                if newValue != store.status.isOn {
+                    store.setEnabled(newValue)
+                }
+            }
+        )
+    }
 
     private var isAlreadyAutomatic: Bool {
         apn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
@@ -396,7 +532,7 @@ struct SettingsView: View {
             settingsSection(title: L("Connection & Roaming")) {
                 VStack(spacing: 0) {
                     settingsRow(label: L("Cellular Data")) {
-                        Toggle("", isOn: $enabled)
+                        Toggle("", isOn: liveEnabledBinding)
                             .toggleStyle(.switch)
                             .controlSize(.small)
                             .labelsHidden()
@@ -499,6 +635,9 @@ struct SettingsView: View {
         .onAppear {
             loadFromStore()
         }
+        .onChange(of: store.settingsReloadNonce) { _, _ in
+            loadFromStore()
+        }
     }
 
     private var rowDivider: some View {
@@ -582,7 +721,6 @@ struct SettingsView: View {
 
     private func loadFromStore() {
         let st = CellularIPC.fetchStatus()
-        enabled = st.isOn
         apn = st.configured_apn
         username = st.username
         password = ""
@@ -590,7 +728,6 @@ struct SettingsView: View {
         ipFamily = st.ip_family == 0 ? 3 : st.ip_family
         allowRoaming = st.allow_roaming
 
-        origEnabled = enabled
         origApn = apn
         origUsername = username
         origAuthType = authType
@@ -607,11 +744,7 @@ struct SettingsView: View {
                          (authType != origAuthType) ||
                          (ipFamily != origIpFamily)
         let roamingChanged = (allowRoaming != origAllowRoaming)
-        let enabledChanged = (enabled != origEnabled)
 
-        if enabledChanged {
-            store.setEnabled(enabled)
-        }
         if apnChanged || roamingChanged {
             store.saveConfig(
                 apn: trimmedApn,
@@ -710,15 +843,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     }
 
     func menuWillOpen(_ menu: NSMenu) {
+        applyStatus(store.status, animated: false)
         store.refresh()
-        applyStatus(store.status)
     }
 
-    private func applyStatus(_ status: CellularStatus) {
+    private func applyStatus(_ status: CellularStatus, animated: Bool = true) {
         if let button = statusItem?.button {
             button.image = menuBarSymbolImage(named: status.symbolName)
         }
-        headerView.update(status: status)
+        headerView.update(status: status, animated: animated)
         statusView.update(status: status)
         let showDetails = status.isConnected && !status.ip4.isEmpty
         detailsItem.isHidden = !showDetails
@@ -729,7 +862,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     @objc private func openCellularSettings() {
         NSApp.activate(ignoringOtherApps: true)
+        store.refresh()
         if let win = settingsWindow {
+            store.settingsReloadNonce &+= 1
             win.makeKeyAndOrderFront(nil)
             return
         }

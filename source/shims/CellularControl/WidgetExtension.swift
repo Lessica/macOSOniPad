@@ -73,12 +73,13 @@ struct SetCellularDataIntent: SetValueIntent {
 
     func perform() async throws -> some IntentResult {
         writeCellularOn(value)
-        let deadline = Date().addingTimeInterval(1.5)
+        let deadline = Date().addingTimeInterval(3.0)
         while Date() < deadline {
             let st = readCellularState()
             if st.isOn == value { break }
             try? await Task.sleep(nanoseconds: 50_000_000)
         }
+        notify_post("com.macosonipad.cellular.changed")
         ControlCenter.shared.reloadControls(ofKind: kControlKind)
         return .result()
     }
