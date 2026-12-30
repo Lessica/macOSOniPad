@@ -45,8 +45,9 @@ xcrun swiftc \
   -O -parse-as-library \
   -target "$TARGET" \
   -sdk "$SDK" \
-  -framework SwiftUI -framework AppKit -framework WidgetKit -framework Combine \
+  -framework SwiftUI -framework AppKit -framework QuartzCore -framework WidgetKit -framework Combine \
   "$SCRIPT_DIR/CellularIPC.swift" \
+  "$SCRIPT_DIR/CellularSignalView.swift" \
   "$SCRIPT_DIR/ControlCenterSeed.swift" \
   "$SCRIPT_DIR/CellularControlApp.swift" \
   -o "$APP/Contents/MacOS/CellularControl"

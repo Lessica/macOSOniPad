@@ -43,6 +43,7 @@
 #define IND_PS_SUSPEND      0x0d820000U
 #define IND_PS_RESUME       0x0d828000U
 #define IND_REG_INFO        0x1d808000U
+#define IND_RADIO_SIGNAL    0x25820000U
 #define IND_SIM_DATA        0x2d840000U
 #define IND_SEC_ACTIVATION  0xfd838000U
 
@@ -109,6 +110,14 @@ static struct {
     void (*ticketReq)(void *), (*ticketReqDone)(void *);
     void (*ticketRsp)(void *, const unsigned char *, unsigned), (*ticketRspDone)(void *);
     int (*ticketRspUnpack)(void *);
+
+    // Radio signal strength (CommCenter's IBISignalStrengthCommandDriver)
+    void (*radioSigInd)(void *, const unsigned char *, unsigned), (*radioSigIndDone)(void *);
+    int (*radioSigIndUnpack)(void *);
+    void (*radioSigSetReq)(void *), (*radioSigSetReqDone)(void *);
+    void (*radioSigPollReq)(void *), (*radioSigPollReqDone)(void *);
+    void (*radioSigPollRsp)(void *, const unsigned char *, unsigned), (*radioSigPollRspDone)(void *);
+    int (*radioSigPollRspUnpack)(void *);
 
     // ApplePDPHelper (AppleIPAppender user client) — unblocks pdp_ipN TX queue
     void *(*pdpGetInstance)(void);
@@ -199,6 +208,17 @@ static const struct { void *slot; const char *name; bool optional; } kSymbols[] 
     {&api.ticketRsp,          "_ZN6AriSdk42ARI_CsiIceSecActivationTicketSetRespCb_SDKC1EPKhj", true},
     {&api.ticketRspDone,      "_ZN6AriSdk42ARI_CsiIceSecActivationTicketSetRespCb_SDKD1Ev", true},
     {&api.ticketRspUnpack,    "_ZN6AriSdk42ARI_CsiIceSecActivationTicketSetRespCb_SDK6unpackEv", true},
+
+    {&api.radioSigInd,        "_ZN6AriSdk30ARI_IBINetRadioSignalIndCb_SDKC1EPKhj", true},
+    {&api.radioSigIndDone,    "_ZN6AriSdk30ARI_IBINetRadioSignalIndCb_SDKD1Ev", true},
+    {&api.radioSigIndUnpack,  "_ZN6AriSdk30ARI_IBINetRadioSignalIndCb_SDK6unpackEv", true},
+    {&api.radioSigSetReq,     "_ZN6AriSdk37ARI_IBINetSetRadioSignalReporting_SDKC1Ev", true},
+    {&api.radioSigSetReqDone, "_ZN6AriSdk37ARI_IBINetSetRadioSignalReporting_SDKD1Ev", true},
+    {&api.radioSigPollReq,    "_ZN6AriSdk47ARI_IBINetSingleShotRadioSignalReportingReq_SDKC1Ev", true},
+    {&api.radioSigPollReqDone,"_ZN6AriSdk47ARI_IBINetSingleShotRadioSignalReportingReq_SDKD1Ev", true},
+    {&api.radioSigPollRsp,    "_ZN6AriSdk49ARI_IBINetSingleShotRadioSignalReportingRspCb_SDKC1EPKhj", true},
+    {&api.radioSigPollRspDone,"_ZN6AriSdk49ARI_IBINetSingleShotRadioSignalReportingRspCb_SDKD1Ev", true},
+    {&api.radioSigPollRspUnpack,"_ZN6AriSdk49ARI_IBINetSingleShotRadioSignalReportingRspCb_SDK6unpackEv", true},
 
     {&api.pdpGetInstance,      "_ZN23ApplePDPHelperInterface11getInstanceEv", false},
     {&api.pdpBlockTraffic,     "_ZN23ApplePDPHelperInterface15blockPDPTrafficEjb", false},
@@ -334,6 +354,10 @@ static struct {
     uint16_t mcc;
     uint16_t mnc;
     uint32_t rat;
+    int signal_bars;
+    int signal_dbm;
+    bool signal_valid;
+    time_t last_signal_poll;
     char carrier[64];
     char active_apn[128];
     int active_cid;
@@ -419,6 +443,8 @@ static void format_status_json(char *buf, size_t cap) {
         "\"mcc\":%u,"
         "\"mnc\":%u,"
         "\"rat\":\"%s\","
+        "\"signal_bars\":%d,"
+        "\"signal_dbm\":%d,"
         "\"apn\":\"%s\","
         "\"configured_apn\":\"%s\","
         "\"username\":\"%s\","
@@ -449,6 +475,8 @@ static void format_status_json(char *buf, size_t cap) {
         (unsigned)gState.mcc,
         (unsigned)gState.mnc,
         rat_str(gState.rat),
+        gState.signal_valid ? gState.signal_bars : 0,
+        gState.signal_valid ? gState.signal_dbm : 0,
         e_apn,
         e_cfg_apn,
         e_user,
@@ -635,6 +663,152 @@ static void send_cellular_switch(bool enabled) {
     free(req);
 }
 
+static int dbm_to_bars(uint32_t rat, int dbm) {
+    if (rat == 3 || rat == 4 || rat == 8) {
+        // LTE / 5G NR RSRP thresholds (4-bar scale)
+        if (dbm >= -90)  return 4;
+        if (dbm >= -105) return 3;
+        if (dbm >= -115) return 2;
+        if (dbm >= -128) return 1;
+        return 0;
+    } else if (rat == 2) {
+        // UMTS RSCP thresholds
+        if (dbm >= -85)  return 4;
+        if (dbm >= -95)  return 3;
+        if (dbm >= -105) return 2;
+        if (dbm >= -115) return 1;
+        return 0;
+    } else {
+        // GSM RSSI thresholds
+        if (dbm >= -75)  return 4;
+        if (dbm >= -85)  return 3;
+        if (dbm >= -95)  return 2;
+        if (dbm >= -105) return 1;
+        return 0;
+    }
+}
+
+static void clear_signal_state(void) {
+    gState.signal_bars = 0;
+    gState.signal_dbm = 0;
+    gState.signal_valid = false;
+}
+
+static void update_signal_measurement(uint32_t rat, int dbm, const char *src) {
+    if (dbm >= 0 || dbm < -150) return;
+    int bars = dbm_to_bars(rat ? rat : gState.rat, dbm);
+    bool changed = (!gState.signal_valid || gState.signal_bars != bars || gState.signal_dbm != dbm);
+    bool significant = (!gState.signal_valid || gState.signal_bars != bars || abs(gState.signal_dbm - dbm) >= 3);
+    gState.signal_bars = bars;
+    gState.signal_dbm = dbm;
+    gState.signal_valid = true;
+    if (significant) {
+        say("signal   %s rat=%u dbm=%d bars=%d/4", src, rat ? rat : gState.rat, dbm, bars);
+    }
+    if (changed) {
+        publish_state_snapshot();
+    }
+}
+
+static void send_set_radio_signal_reporting(bool enable) {
+    if (!gAriReady || !api.radioSigSetReq || !api.radioSigSetReqDone) return;
+    AriObject *req = calloc(1, sizeof(*req));
+    api.radioSigSetReq(req);
+    req->words[0x40 / 8] = (uint64_t)ari_u32(0);
+    req->words[0x48 / 8] = (uint64_t)ari_u32(enable ? 1 : 0);
+    int rc = api.send(req, gClient, ^int(unsigned char *b, unsigned len) {
+        (void)b; (void)len;
+        return 0;
+    });
+    say("signal   SetRadioSignalReporting(%d) rc=%d", enable ? 1 : 0, rc);
+    api.radioSigSetReqDone(req);
+    free(req);
+}
+
+static void poll_radio_signal(void) {
+    if (!gAriReady || !api.radioSigPollReq || !api.radioSigPollReqDone) return;
+    gState.last_signal_poll = time(NULL);
+    AriObject *req = calloc(1, sizeof(*req));
+    api.radioSigPollReq(req);
+    req->words[0x40 / 8] = (uint64_t)ari_u32(0);
+    req->words[0x48 / 8] = (uint64_t)ari_u32(0);
+    int rc = api.send(req, gClient, ^int(unsigned char *b, unsigned len) {
+        if (!b || !len || !api.radioSigPollRsp || !api.radioSigPollRspUnpack || !api.radioSigPollRspDone) return 0;
+        AriObject *rsp = calloc(1, sizeof(*rsp));
+        api.radioSigPollRsp(rsp, b, len);
+        int u = api.radioSigPollRspUnpack(rsp);
+        if (u == 0) {
+            // IBINetLtecellInfoList at +0x58: byte[0]=count (<=32), entries at +4 stride 48,
+            // entry[0..3]==0 is serving cell, byte[0x1e]=RSRP raw (dbm = raw - 141).
+            const uint8_t *lte = field(rsp, 0x58);
+            bool found = false;
+            if (lte) {
+                uint8_t count = lte[0];
+                if (count > 32) count = 32;
+                for (uint8_t i = 0; i < count; i++) {
+                    const uint8_t *e = lte + 4 + (size_t)i * 48;
+                    uint32_t cell_type = 0;
+                    memcpy(&cell_type, e, 4);
+                    if (cell_type == 0) {
+                        uint8_t raw = e[0x1e];
+                        if (raw > 0 && raw != 0x63 && raw <= 98) {
+                            update_signal_measurement(3, (int)raw - 141, "poll-lte");
+                            found = true;
+                            break;
+                        }
+                    }
+                }
+            }
+            if (!found) {
+                // Fallback: UMTS cell list at +0x50 or GSM cell list at +0x48
+                const uint8_t *umts = field(rsp, 0x50);
+                if (umts && umts[0] > 0 && umts[0] <= 32) {
+                    const uint8_t *e = umts + 4;
+                    uint32_t cell_type = 0;
+                    memcpy(&cell_type, e, 4);
+                    if (cell_type == 0 && e[0x18] > 0 && e[0x18] != 0x63) {
+                        update_signal_measurement(2, (int)e[0x18] - 121, "poll-umts");
+                    }
+                }
+            }
+        }
+        api.radioSigPollRspDone(rsp);
+        free(rsp);
+        return 0;
+    });
+    if (rc != 0) say("signal   SingleShot poll send rc=%d", rc);
+    api.radioSigPollReqDone(req);
+    free(req);
+}
+
+static void observeRadioSignal(const unsigned char *bytes, unsigned length) {
+    if (!bytes || !length || !api.radioSigInd || !api.radioSigIndUnpack || !api.radioSigIndDone) return;
+    AriObject *m = calloc(1, sizeof(*m));
+    api.radioSigInd(m, bytes, length);
+    int u = api.radioSigIndUnpack(m);
+    if (u == 0) {
+        uint32_t *inst = field(m, 0x40);
+        uint8_t  *sig  = field(m, 0x48);
+        uint32_t *smax = field(m, 0x58);
+        uint32_t *ratp = field(m, 0x68);
+        if ((!inst || *inst == 0) && sig && ratp) {
+            uint32_t rat = *ratp;
+            uint8_t raw = *sig;
+            bool valid = (rat == 8) ? (raw <= 0x7e) : (raw != 0x63);
+            if (valid && smax && raw > *smax) valid = false;
+            if (valid) {
+                int dbm = 0;
+                if (rat == 3 || rat == 8)      dbm = (int)raw - 141;
+                else if (rat == 2)             dbm = (int)raw - 121;
+                else if (rat == 1 || rat == 4 || rat == 5) dbm = (int)raw - 111;
+                if (dbm < 0) update_signal_measurement(rat, dbm, "ind");
+            }
+        }
+    }
+    api.radioSigIndDone(m);
+    free(m);
+}
+
 static void send_set_mode(uint32_t mval) {
     if (!gAriReady) return;
     AriObject *req = calloc(1, sizeof(*req));
@@ -766,6 +940,7 @@ static void bind_data_path(int cid) {
                 J418_CELLULAR_IFNAME, gState.ip4, gState.ip6, gState.dns1, gState.dns2,
                 gState.carrier, gState.active_apn);
             publish_state_snapshot();
+            poll_radio_signal();
         } else {
             gState.call_in_flight = false;
             if (should_connect()) {
@@ -968,8 +1143,10 @@ static void observeReg(const unsigned char *bytes, unsigned length) {
         if (is_reg) {
             // If SIM indication wasn't seen before reg, registration implies SIM ready
             gState.sim_ready = true;
+            poll_radio_signal();
             sm_step();
         } else {
+            clear_signal_state();
             publish_state_snapshot();
         }
     }
@@ -1131,12 +1308,15 @@ static void on_service_active_changed(bool active) {
     gState.service_active = active;
     if (!active) {
         teardown_data_interface(true);
+        clear_signal_state();
         gState.state = STATE_DISABLED;
         publish_state_snapshot();
     } else {
         gState.next_retry_at = 0;
         gState.retry_backoff_sec = 0;
+        send_set_radio_signal_reporting(true);
         sm_step();
+        if (gState.registered) poll_radio_signal();
     }
 }
 
@@ -1156,7 +1336,9 @@ static void apply_enable_request(void) {
     gState.next_retry_at = 0;
     gState.retry_backoff_sec = 0;
     send_cellular_switch(true);
+    send_set_radio_signal_reporting(true);
     sm_step();
+    if (gState.registered) poll_radio_signal();
     publish_state_snapshot();
 }
 
@@ -1166,6 +1348,7 @@ static void apply_disable_request(void) {
     j418_config_save(&gCfg);
     teardown_data_interface(true);
     send_cellular_switch(false);
+    clear_signal_state();
     gState.state = STATE_DISABLED;
     publish_state_snapshot();
 }
@@ -1406,6 +1589,11 @@ static void handleCtlClient(int fd) {
     } else if (strcmp(line, "attach") == 0) {
         send_attach();
         ctl_reply(fd, "ok attach\n");
+    } else if (strcmp(line, "poll-signal") == 0) {
+        poll_radio_signal();
+        ctl_reply(fd, "ok poll-signal bars=%d dbm=%d\n",
+                  gState.signal_valid ? gState.signal_bars : 0,
+                  gState.signal_valid ? gState.signal_dbm : 0);
     } else {
         ctl_reply(fd, "unknown cmd (status | enable | disable | toggle | reconnect | set-apn APN [ipf] [user] [pass] [auth] | set-roaming 0|1)\n");
     }
@@ -1444,6 +1632,12 @@ static void startWatchdogTimer(dispatch_queue_t queue) {
             on_service_active_changed(active);
         } else {
             sm_step();
+            if (should_connect() && gState.radio_online && gState.registered) {
+                time_t now = time(NULL);
+                if (!gState.signal_valid || now - gState.last_signal_poll >= 10) {
+                    poll_radio_signal();
+                }
+            }
             publish_state_snapshot();
         }
     });
@@ -1456,7 +1650,7 @@ static void startClient(dispatch_queue_t queue) {
     if (status != 0) return;
 
     static const unsigned indications[] = {
-        IND_MODE_SET, IND_REG_INFO, IND_SIM_DATA, IND_ACT_STATUS,
+        IND_MODE_SET, IND_REG_INFO, IND_RADIO_SIGNAL, IND_SIM_DATA, IND_ACT_STATUS,
         IND_CALL_STOPPED, IND_PS_SUSPEND, IND_PS_RESUME, IND_SEC_ACTIVATION
     };
     for (size_t i = 0; i < COUNT(indications); i++) {
@@ -1464,6 +1658,7 @@ static void startClient(dispatch_queue_t queue) {
         int res = api.registerIndication(gmid, gClient, ^int(unsigned char *bytes, unsigned length) {
             if (gmid == IND_SIM_DATA) observeSIM(bytes, length);
             else if (gmid == IND_REG_INFO) observeReg(bytes, length);
+            else if (gmid == IND_RADIO_SIGNAL) observeRadioSignal(bytes, length);
             else if (gmid == IND_ACT_STATUS) observeAct(bytes, length);
             else if (gmid == IND_SEC_ACTIVATION) observeActivation(bytes, length);
             else if (gmid == IND_CALL_STOPPED) observeCallStopped(bytes, length);
@@ -1494,6 +1689,7 @@ static void startClient(dispatch_queue_t queue) {
     query_activation();
     send_ap_status(false, true);
     send_cellular_switch(gCfg.enabled && gState.service_active);
+    send_set_radio_signal_reporting(true);
     startWatchdogTimer(queue);
     queryMode();
 }

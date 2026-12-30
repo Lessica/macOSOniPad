@@ -6,6 +6,7 @@ import WidgetKit
 final class CellularStore: ObservableObject {
     @Published var status = CellularStatus()
     @Published var settingsReloadNonce: Int = 0
+    let menuBarIcon = CellularMenuBarIconAnimator(initialMode: .off)
     private var timer: Timer?
     private let ipcQueue = DispatchQueue(label: "com.macosonipad.cellular.ipc", qos: .userInitiated)
     private var pendingTarget: (enabled: Bool, until: Date)?
@@ -125,6 +126,7 @@ final class CellularStore: ObservableObject {
         if self.status != effective {
             self.status = effective
         }
+        menuBarIcon.update(mode: CellularSignalMode.from(status: effective))
 
         let newControl = (isOn: st.isOn, state: st.state)
         let controlChanged = forceReloadControl ||
@@ -157,8 +159,11 @@ final class CellularStore: ObservableObject {
             }
         } else {
             optimistic.state = "disabled"
+            optimistic.signal_bars = 0
+            optimistic.signal_dbm = 0
         }
         status = optimistic
+        menuBarIcon.update(mode: CellularSignalMode.from(status: optimistic))
 
         ipcQueue.async { [weak self] in
             _ = CellularIPC.sendCommand(enabled ? "enable" : "disable")
@@ -357,28 +362,36 @@ private struct MenuBarPanelView: View {
 
                 Spacer(minLength: 8)
 
-                if store.status.isConnected {
-                    Text(store.status.rat.isEmpty ? "LTE" : store.status.rat)
-                        .font(.system(size: 11, weight: .semibold, design: .rounded))
-                        .foregroundStyle(.secondary)
-                        .padding(.horizontal, 7)
-                        .padding(.vertical, 2)
-                        .background(
-                            Capsule()
-                                .fill(Color.primary.opacity(0.07))
-                        )
+                HStack(spacing: 7) {
+                    IOSCellularSignalView(mode: CellularSignalMode.from(status: store.status), scale: 1.0)
+                        .fixedSize()
+
+                    if store.status.isConnected {
+                        Text(store.status.rat.isEmpty ? "LTE" : store.status.rat)
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 7)
+                            .padding(.vertical, 2)
+                            .background(
+                                Capsule()
+                                    .fill(Color.primary.opacity(0.07))
+                            )
+                    }
                 }
             }
             .padding(.horizontal, 14)
             .padding(.vertical, 10)
 
-            // Connected details rows: APN, IP Address, DNS, Data Usage
+            // Connected details rows: APN, Signal, IP Address, DNS, Data Usage
             if store.status.isConnected && !store.status.ip4.isEmpty {
                 VStack(spacing: 5) {
                     detailRow(
                         label: L("APN"),
                         value: store.status.apn.isEmpty ? L("Automatic") : store.status.apn
                     )
+                    if let sigText = store.status.signalDetailText {
+                        detailRow(label: L("Signal"), value: sigText)
+                    }
                     detailRow(label: L("IP Address"), value: store.status.ip4)
                     if !store.status.dns1.isEmpty {
                         detailRow(
@@ -392,6 +405,13 @@ private struct MenuBarPanelView: View {
                         label: L("Data Usage"),
                         value: "↓ \(CellularIPC.formatBytes(store.status.rx_bytes))  ↑ \(CellularIPC.formatBytes(store.status.tx_bytes))"
                     )
+                }
+                .padding(.horizontal, 14)
+                .padding(.top, 2)
+                .padding(.bottom, 10)
+            } else if let sigText = store.status.signalDetailText {
+                VStack(spacing: 5) {
+                    detailRow(label: L("Signal"), value: sigText)
                 }
                 .padding(.horizontal, 14)
                 .padding(.top, 2)
@@ -721,17 +741,12 @@ struct SettingsView: View {
     }
 }
 
-private func menuBarSymbolImage(named name: String) -> NSImage {
-    // Native macOS Control Center menu bar icons are ~15.5pt medium.
-    let cfg = NSImage.SymbolConfiguration(pointSize: 15.5, weight: .medium)
-    if let base = NSImage(systemSymbolName: name, accessibilityDescription: L("Cellular Data")),
-       let sized = base.withSymbolConfiguration(cfg) {
-        sized.isTemplate = true
-        return sized
+private struct MenuBarSignalLabel: View {
+    @ObservedObject var animator: CellularMenuBarIconAnimator
+
+    var body: some View {
+        Image(nsImage: animator.image)
     }
-    let fallback = NSImage(systemSymbolName: name, accessibilityDescription: L("Cellular Data")) ?? NSImage()
-    fallback.isTemplate = true
-    return fallback
 }
 
 @main
@@ -743,7 +758,7 @@ struct CellularControlApp: App {
         MenuBarExtra {
             MenuBarPanelView(store: store, settingsController: settingsController)
         } label: {
-            Image(nsImage: menuBarSymbolImage(named: store.status.symbolName))
+            MenuBarSignalLabel(animator: store.menuBarIcon)
         }
         .menuBarExtraStyle(.window)
     }

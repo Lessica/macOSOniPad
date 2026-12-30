@@ -17,6 +17,8 @@ struct CellularStatus: Codable, Equatable {
     var mcc: UInt32 = 0
     var mnc: UInt32 = 0
     var rat: String = ""
+    var signal_bars: Int = 0
+    var signal_dbm: Int = 0
     var apn: String = ""
     var configured_apn: String = ""
     var username: String = ""
@@ -35,8 +37,60 @@ struct CellularStatus: Codable, Equatable {
     var tx_pkts: UInt64 = 0
     var last_error: String = ""
 
+    init() {}
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        state          = try c.decodeIfPresent(String.self, forKey: .state) ?? "booting"
+        enabled        = try c.decodeIfPresent(Bool.self, forKey: .enabled) ?? false
+        service_active = try c.decodeIfPresent(Bool.self, forKey: .service_active) ?? true
+        sim_ready      = try c.decodeIfPresent(Bool.self, forKey: .sim_ready) ?? false
+        registered     = try c.decodeIfPresent(Bool.self, forKey: .registered) ?? false
+        roaming        = try c.decodeIfPresent(Bool.self, forKey: .roaming) ?? false
+        allow_roaming  = try c.decodeIfPresent(Bool.self, forKey: .allow_roaming) ?? false
+        carrier        = try c.decodeIfPresent(String.self, forKey: .carrier) ?? ""
+        mcc            = try c.decodeIfPresent(UInt32.self, forKey: .mcc) ?? 0
+        mnc            = try c.decodeIfPresent(UInt32.self, forKey: .mnc) ?? 0
+        rat            = try c.decodeIfPresent(String.self, forKey: .rat) ?? ""
+        signal_bars    = try c.decodeIfPresent(Int.self, forKey: .signal_bars) ?? 0
+        signal_dbm     = try c.decodeIfPresent(Int.self, forKey: .signal_dbm) ?? 0
+        apn            = try c.decodeIfPresent(String.self, forKey: .apn) ?? ""
+        configured_apn = try c.decodeIfPresent(String.self, forKey: .configured_apn) ?? ""
+        username       = try c.decodeIfPresent(String.self, forKey: .username) ?? ""
+        auth_type      = try c.decodeIfPresent(UInt32.self, forKey: .auth_type) ?? 0
+        ip_family      = try c.decodeIfPresent(UInt32.self, forKey: .ip_family) ?? 3
+        interface      = try c.decodeIfPresent(String.self, forKey: .interface) ?? "pdp_ip0"
+        cid            = try c.decodeIfPresent(Int.self, forKey: .cid) ?? -1
+        ip4            = try c.decodeIfPresent(String.self, forKey: .ip4) ?? ""
+        ip6            = try c.decodeIfPresent(String.self, forKey: .ip6) ?? ""
+        dns1           = try c.decodeIfPresent(String.self, forKey: .dns1) ?? ""
+        dns2           = try c.decodeIfPresent(String.self, forKey: .dns2) ?? ""
+        mtu            = try c.decodeIfPresent(UInt32.self, forKey: .mtu) ?? 1400
+        rx_bytes       = try c.decodeIfPresent(UInt64.self, forKey: .rx_bytes) ?? 0
+        tx_bytes       = try c.decodeIfPresent(UInt64.self, forKey: .tx_bytes) ?? 0
+        rx_pkts        = try c.decodeIfPresent(UInt64.self, forKey: .rx_pkts) ?? 0
+        tx_pkts        = try c.decodeIfPresent(UInt64.self, forKey: .tx_pkts) ?? 0
+        last_error     = try c.decodeIfPresent(String.self, forKey: .last_error) ?? ""
+    }
+
     var isOn: Bool { enabled && service_active }
     var isConnected: Bool { isOn && state == "connected" }
+    var hasSignalMeasurement: Bool { isOn && registered && signal_dbm < 0 }
+    var clampedSignalBars: Int { max(0, min(4, signal_bars)) }
+
+    var signalQualityLabel: String {
+        switch clampedSignalBars {
+        case 4:  return L("Excellent")
+        case 3:  return L("Good")
+        case 2:  return L("Fair")
+        default: return L("Weak")
+        }
+    }
+
+    var signalDetailText: String? {
+        guard hasSignalMeasurement else { return nil }
+        return "\(signalQualityLabel) (\(signal_dbm) dBm)"
+    }
 
     var localizedCarrier: String {
         guard !carrier.isEmpty else { return L("Cellular") }

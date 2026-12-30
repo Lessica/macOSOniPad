@@ -211,7 +211,7 @@ $(OUTDIR)/basebandd: j418_basebandd.c j418_sc.m j418_sc.h j418_basebandd.entitle
 	@tmp=$$(mktemp) && plutil -convert xml1 -o "$$tmp" j418_basebandd.entitlements && \
 		codesign -f -s - --timestamp=none --entitlements "$$tmp" $@ && rm -f "$$tmp"
 
-$(OUTDIR)/Cellular\ Data.app: CellularControl/CellularIPC.swift CellularControl/ControlCenterSeed.swift CellularControl/CellularControlApp.swift CellularControl/WidgetExtension.swift CellularControl/Info.plist CellularControl/WidgetInfo.plist CellularControl/Widget.entitlements CellularControl/AppIcon.icon/icon.json CellularControl/AppIcon.icon/Assets/cellular.svg CellularControl/build.sh ../tools/gen_control_l10n.py | $(OUTDIR)
+$(OUTDIR)/Cellular\ Data.app: CellularControl/CellularIPC.swift CellularControl/CellularSignalView.swift CellularControl/ControlCenterSeed.swift CellularControl/CellularControlApp.swift CellularControl/WidgetExtension.swift CellularControl/Info.plist CellularControl/WidgetInfo.plist CellularControl/Widget.entitlements CellularControl/AppIcon.icon/icon.json CellularControl/AppIcon.icon/Assets/cellular.svg CellularControl/build.sh ../tools/gen_control_l10n.py | $(OUTDIR)
 	bash CellularControl/build.sh $(OUTDIR)
 
 .PHONY: j418-cellular
