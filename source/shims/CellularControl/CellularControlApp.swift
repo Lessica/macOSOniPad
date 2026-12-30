@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import QuartzCore
 import SwiftUI
 import WidgetKit
 
@@ -193,13 +192,11 @@ final class CellularStore: ObservableObject {
 private let kMenuWidth: CGFloat = 310
 private let kMenuInset: CGFloat = 14
 
-// Uses the genuine macOS 27 native NSSwitch for exact system styling, while intercepting
-// mouseDown in MenuHeaderView so NSSwitch never starts a nested modal tracking loop inside
-// NSMenu (which causes NSSwitch to wedge when menu items update or resize while open).
 private final class MenuHeaderView: NSView {
     private let titleLabel: NSTextField
     private let toggleSwitch: NSSwitch
     private let onToggle: (Bool) -> Void
+    private var lastUserToggleAt: Date = .distantPast
 
     init(onToggle: @escaping (Bool) -> Void) {
         self.onToggle = onToggle
@@ -212,7 +209,8 @@ private final class MenuHeaderView: NSView {
         titleLabel.translatesAutoresizingMaskIntoConstraints = false
 
         toggleSwitch.controlSize = .regular
-        toggleSwitch.isEnabled = true
+        toggleSwitch.target = self
+        toggleSwitch.action = #selector(switchChanged)
         toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
 
         addSubview(titleLabel)
@@ -230,28 +228,30 @@ private final class MenuHeaderView: NSView {
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError() }
 
-    override func hitTest(_ point: NSPoint) -> NSView? {
-        let local = convert(point, from: superview)
-        return bounds.contains(local) ? self : nil
+    var isAnimatingUserToggle: Bool {
+        Date().timeIntervalSince(lastUserToggleAt) < 0.35
     }
 
-    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
-
-    override func mouseDown(with event: NSEvent) {
-        let pt = convert(event.locationInWindow, from: nil)
-        let hitRect = toggleSwitch.frame.insetBy(dx: -8, dy: -4)
-        guard hitRect.contains(pt) else { return }
-        let nextOn = (toggleSwitch.state != .on)
-        toggleSwitch.state = nextOn ? .on : .off
-        onToggle(nextOn)
-    }
-
-    func update(status: CellularStatus, animated: Bool = true) {
-        _ = animated
+    func update(status: CellularStatus, force: Bool = false) {
+        // Never overwrite NSSwitch.state while its native Liquid Glass slide animation is running.
+        if !force && Date().timeIntervalSince(lastUserToggleAt) < 0.45 {
+            return
+        }
         let desired: NSControl.StateValue = status.isOn ? .on : .off
         if toggleSwitch.state != desired {
             toggleSwitch.state = desired
         }
+    }
+
+    func resetTrackingState() {
+        // Cycling isEnabled cancels any gesture recognizer left incomplete if the menu closed mid-drag.
+        toggleSwitch.isEnabled = false
+        toggleSwitch.isEnabled = true
+    }
+
+    @objc private func switchChanged() {
+        lastUserToggleAt = Date()
+        onToggle(toggleSwitch.state == .on)
     }
 }
 
@@ -353,12 +353,7 @@ private final class MenuStatusView: NSView {
             secondaryLabel.stringValue = status.stateLabel
         } else {
             primaryLabel.stringValue = status.carrier.isEmpty ? status.stateLabel : status.localizedCarrier
-            if status.isConnected {
-                let apn = status.apn.isEmpty ? L("Automatic") : status.apn
-                secondaryLabel.stringValue = "\(status.stateLabel) · \(apn)"
-            } else {
-                secondaryLabel.stringValue = status.stateLabel
-            }
+            secondaryLabel.stringValue = status.stateLabel
         }
 
         let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
@@ -402,20 +397,23 @@ private final class MenuStatusView: NSView {
 
 private final class MenuDetailsView: NSView {
     private let stack = NSStackView()
+    private let apnRow: (row: NSView, value: NSTextField)
     private let ipRow: (row: NSView, value: NSTextField)
     private let dnsRow: (row: NSView, value: NSTextField)
     private let usageRow: (row: NSView, value: NSTextField)
 
     override init(frame frameRect: NSRect) {
+        apnRow = MenuDetailsView.makeRow(label: L("APN"))
         ipRow = MenuDetailsView.makeRow(label: L("IP Address"))
         dnsRow = MenuDetailsView.makeRow(label: L("DNS"))
         usageRow = MenuDetailsView.makeRow(label: L("Data Usage"))
-        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 64))
+        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 85))
 
         stack.orientation = .vertical
         stack.alignment = .width
         stack.spacing = 5
         stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(apnRow.row)
         stack.addArrangedSubview(ipRow.row)
         stack.addArrangedSubview(dnsRow.row)
         stack.addArrangedSubview(usageRow.row)
@@ -463,6 +461,7 @@ private final class MenuDetailsView: NSView {
     }
 
     func update(status: CellularStatus) {
+        apnRow.value.stringValue = status.apn.isEmpty ? L("Automatic") : status.apn
         ipRow.value.stringValue = status.ip4
         let hasDNS = !status.dns1.isEmpty
         dnsRow.row.isHidden = !hasDNS
@@ -473,7 +472,7 @@ private final class MenuDetailsView: NSView {
         }
         usageRow.value.stringValue = "↓ \(CellularIPC.formatBytes(status.rx_bytes))  ↑ \(CellularIPC.formatBytes(status.tx_bytes))"
 
-        let visibleRows: CGFloat = hasDNS ? 3 : 2
+        let visibleRows: CGFloat = hasDNS ? 4 : 3
         let height: CGFloat = 2 + (visibleRows * 16) + ((visibleRows - 1) * 5) + 8
         if abs(frame.size.height - height) > 0.5 || abs(frame.size.width - kMenuWidth) > 0.5 {
             setFrameSize(NSSize(width: kMenuWidth, height: height))
@@ -782,6 +781,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
     private let detailsView = MenuDetailsView()
     private let detailsItem = NSMenuItem()
     private var settingsWindow: NSWindow?
+    private var deferredDetailsWork: DispatchWorkItem?
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -839,24 +839,46 @@ final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWind
 
     func menuWillOpen(_ menu: NSMenu) {
         store.isOwnMenuOpen = true
-        applyStatus(store.status, animated: false)
+        deferredDetailsWork?.cancel()
+        applyStatus(store.status, forceHeader: true, allowMenuResize: true)
         store.refresh()
     }
 
     func menuDidClose(_ menu: NSMenu) {
         store.isOwnMenuOpen = false
+        deferredDetailsWork?.cancel()
+        headerView.resetTrackingState()
     }
 
-    private func applyStatus(_ status: CellularStatus, animated: Bool = true) {
-        if let button = statusItem?.button {
-            button.image = menuBarSymbolImage(named: status.symbolName)
-        }
-        headerView.update(status: status, animated: animated)
-        statusView.update(status: status)
+    private func applyDetails(_ status: CellularStatus) {
         let showDetails = status.isConnected && !status.ip4.isEmpty
         detailsItem.isHidden = !showDetails
         if showDetails {
             detailsView.update(status: status)
+        }
+    }
+
+    private func applyStatus(_ status: CellularStatus, forceHeader: Bool = false, allowMenuResize: Bool = false) {
+        if let button = statusItem?.button {
+            button.image = menuBarSymbolImage(named: status.symbolName)
+        }
+        headerView.update(status: status, force: forceHeader)
+        statusView.update(status: status)
+
+        let showDetails = status.isConnected && !status.ip4.isEmpty
+        let needsResize = (detailsItem.isHidden == showDetails)
+        if !allowMenuResize && store.isOwnMenuOpen && needsResize && headerView.isAnimatingUserToggle {
+            // Let NSSwitch finish its native Liquid Glass slide animation before resizing the open NSMenu.
+            deferredDetailsWork?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                guard let self else { return }
+                self.applyDetails(self.store.status)
+            }
+            deferredDetailsWork = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.36, execute: work)
+        } else {
+            deferredDetailsWork?.cancel()
+            applyDetails(status)
         }
     }
 
