@@ -219,6 +219,40 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
+// Matches macOS 27 ControlCenter's __showSelectionCapsule menu row highlight:
+// keeps text 100% opaque and overlays a full-row translucent Capsule on hover and press.
+private struct MenuSelectionCapsuleButtonStyle: ButtonStyle {
+    @Binding var hovering: Bool
+    @Environment(\.colorScheme) private var colorScheme
+
+    func makeBody(configuration: Configuration) -> some View {
+        let isHighlighted = configuration.isPressed || hovering
+        let fillOpacity: Double = {
+            if configuration.isPressed {
+                return colorScheme == .dark ? 0.24 : 0.16
+            }
+            if hovering {
+                return colorScheme == .dark ? 0.15 : 0.10
+            }
+            return 0.0
+        }()
+
+        configuration.label
+            .padding(.horizontal, 8)
+            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .background(
+                Capsule()
+                    .fill(Color.primary.opacity(fillOpacity))
+                    .overlay(
+                        Capsule()
+                            .fill(Color.white.opacity(isHighlighted ? (colorScheme == .dark ? 0.06 : 0.28) : 0.0))
+                    )
+            )
+            .contentShape(Capsule())
+            .animation(.easeOut(duration: 0.10), value: isHighlighted)
+    }
+}
+
 private struct MenuActionRow: View {
     let title: String
     let action: () -> Void
@@ -226,21 +260,11 @@ private struct MenuActionRow: View {
 
     var body: some View {
         Button(action: action) {
-            HStack {
-                Text(title)
-                    .font(.system(size: 13))
-                    .foregroundStyle(.primary)
-                Spacer()
-            }
-            .padding(.horizontal, 10)
-            .frame(height: 26)
-            .background(
-                RoundedRectangle(cornerRadius: 6, style: .continuous)
-                    .fill(hovering ? Color.primary.opacity(0.10) : Color.clear)
-            )
-            .contentShape(RoundedRectangle(cornerRadius: 6, style: .continuous))
+            Text(title)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
         }
-        .buttonStyle(.plain)
+        .buttonStyle(MenuSelectionCapsuleButtonStyle(hovering: $hovering))
         .onHover { hovering = $0 }
     }
 }
@@ -388,7 +412,7 @@ private struct MenuBarPanelView: View {
                     }
                 }
             }
-            .padding(.horizontal, 4)
+            .padding(.horizontal, 6)
             .padding(.vertical, 5)
         }
         .frame(width: 310)
