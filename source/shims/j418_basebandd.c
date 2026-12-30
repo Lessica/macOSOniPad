@@ -22,6 +22,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/file.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -33,6 +34,7 @@
 #define ARI_SERVICE    "com.apple.commcenter.ari.rt.xpc"
 #define REAL_NVM       "/private/var/wireless/baseband_data"
 #define CTL_SOCK_PATH  "/var/run/j418_basebandd.sock"
+#define LOCK_PATH      "/var/run/j418_basebandd.lock"
 // This device's own ActivationTicket from its Apple activation record, base64-decoded. Root only.
 #define TICKET_PATH    "/private/var/db/j418-cellular/activation_ticket"
 #define TICKET_MAX     2048
@@ -1858,6 +1860,12 @@ static int run(const struct config *config) {
     if (!config->powerOn) {
         say("run      refused: this powers the modem on; pass --power-on");
         return 2;
+    }
+    int lockfd = open(LOCK_PATH, O_CREAT | O_RDWR | O_CLOEXEC, 0644);
+    if (lockfd >= 0 && flock(lockfd, LOCK_EX | LOCK_NB) != 0) {
+        say("run      another basebandd instance is already running (lock %s busy)", LOCK_PATH);
+        close(lockfd);
+        return 1;
     }
     if (check(config) != 0) {
         say("run      refused: fix what check reported first");

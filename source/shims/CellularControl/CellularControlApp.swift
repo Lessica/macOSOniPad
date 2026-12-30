@@ -88,10 +88,10 @@ final class CellularStore: ObservableObject {
     }
 
     private func handleMenuTrackingBegan() {
-        guard controlNeedsReload, !isOwnMenuOpen else { return }
+        guard !isOwnMenuOpen else { return }
         pendingVisibilityReload?.cancel()
         let work = DispatchWorkItem { [weak self] in
-            guard let self, self.controlNeedsReload, !self.isOwnMenuOpen else { return }
+            guard let self, !self.isOwnMenuOpen else { return }
             guard Self.isControlCenterPopupVisible() else { return }
             self.controlNeedsReload = false
             ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
@@ -315,6 +315,11 @@ private struct MenuBarPanelView: View {
         return store.status.carrier.isEmpty ? store.status.stateLabel : store.status.localizedCarrier
     }
 
+    private var secondaryStatusSubtitle: String? {
+        let sub = store.status.stateLabel
+        return sub == primaryStatusTitle ? nil : sub
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             // Header row: native macOS 27 Liquid Glass Toggle inside a real keyable MenuBarExtra window
@@ -354,10 +359,12 @@ private struct MenuBarPanelView: View {
                         .font(.system(size: 13, weight: .medium))
                         .foregroundStyle(.primary)
                         .lineLimit(1)
-                    Text(store.status.stateLabel)
-                        .font(.system(size: 11))
-                        .foregroundStyle(.secondary)
-                        .lineLimit(1)
+                    if let subtitle = secondaryStatusSubtitle {
+                        Text(subtitle)
+                            .font(.system(size: 11))
+                            .foregroundStyle(.secondary)
+                            .lineLimit(1)
+                    }
                 }
 
                 Spacer(minLength: 8)
