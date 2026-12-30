@@ -219,9 +219,9 @@ final class SettingsWindowController: NSObject, NSWindowDelegate {
     }
 }
 
-// Matches macOS 27 ControlCenter's __showSelectionCapsule menu row highlight:
-// keeps text 100% opaque and overlays a full-row translucent Capsule on hover and press.
-private struct MenuSelectionCapsuleButtonStyle: ButtonStyle {
+// Matches macOS 27 Wi-Fi menu footer item highlight:
+// keeps text 100% opaque and draws a 24pt concentric rounded-rect (8pt continuous radius) overlay.
+private struct MenuSelectionRowButtonStyle: ButtonStyle {
     @Binding var hovering: Bool
     @Environment(\.colorScheme) private var colorScheme
 
@@ -236,19 +236,20 @@ private struct MenuSelectionCapsuleButtonStyle: ButtonStyle {
             }
             return 0.0
         }()
+        let shape = RoundedRectangle(cornerRadius: 8, style: .continuous)
 
         configuration.label
             .padding(.horizontal, 8)
-            .frame(maxWidth: .infinity, minHeight: 28, alignment: .leading)
+            .frame(maxWidth: .infinity, minHeight: 24, alignment: .leading)
             .background(
-                Capsule()
+                shape
                     .fill(Color.primary.opacity(fillOpacity))
                     .overlay(
-                        Capsule()
+                        shape
                             .fill(Color.white.opacity(isHighlighted ? (colorScheme == .dark ? 0.06 : 0.28) : 0.0))
                     )
             )
-            .contentShape(Capsule())
+            .contentShape(shape)
             .animation(.easeOut(duration: 0.10), value: isHighlighted)
     }
 }
@@ -264,7 +265,7 @@ private struct MenuActionRow: View {
                 .font(.system(size: 13))
                 .foregroundStyle(.primary)
         }
-        .buttonStyle(MenuSelectionCapsuleButtonStyle(hovering: $hovering))
+        .buttonStyle(MenuSelectionRowButtonStyle(hovering: $hovering))
         .onHover { hovering = $0 }
     }
 }
@@ -413,7 +414,8 @@ private struct MenuBarPanelView: View {
                 }
             }
             .padding(.horizontal, 6)
-            .padding(.vertical, 5)
+            .padding(.top, 4)
+            .padding(.bottom, 6)
         }
         .frame(width: 310)
         .onAppear {
