@@ -49,6 +49,9 @@
 #define IND_SIM_DATA        0x2d840000U
 #define IND_SEC_ACTIVATION  0xfd838000U
 
+#define SIM_STATE_READY      5
+#define REG_NORMAL_SERVICE   0      // IBI_NET_REGISTRATION_STATUS_NORMAL_SERVICE
+
 typedef int (^AriReply)(unsigned char *bytes, unsigned length);
 typedef struct { uint64_t words[128]; } AriObject;
 
@@ -384,6 +387,12 @@ static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 static void say(const char *format, ...) {
     va_list arguments;
     va_start(arguments, format);
+#ifdef J418_PROBE
+    char clock[16];
+    time_t now = time(NULL);
+    strftime(clock, sizeof(clock), "%H:%M:%S ", localtime(&now));
+    fputs(clock, stdout);
+#endif
     vprintf(format, arguments);
     va_end(arguments);
     putchar('\n');
@@ -1089,7 +1098,7 @@ static void observeSIM(const unsigned char *bytes, unsigned length) {
     if (u == 0 && inst && *inst == 0 && state) {
         gState.sim_code = (int)*state;
         bool was_ready = gState.sim_ready;
-        gState.sim_ready = (*state == 5);
+        gState.sim_ready = (*state == SIM_STATE_READY);
         say("sim      indication inst=0 state=%u (ready=%d)", *state, gState.sim_ready);
         if (gState.sim_ready && !was_ready) {
             sm_step();
@@ -1108,35 +1117,45 @@ static void observeReg(const unsigned char *bytes, unsigned length) {
     AriObject *m = calloc(1, sizeof(*m));
     api.regInd(m, bytes, length);
     int u = api.regIndUnpack(m);
-    uint32_t *t1 = field(m, 0x40), *t2 = field(m, 0x48), *t3 = field(m, 0x50);
-    uint32_t *t5 = field(m, 0x60), *plmn = field(m, 0x80);
-    if (u == 0 && (!t1 || *t1 == 0)) {
-        int reg_code = t2 ? (int)*t2 : -1;
-        int ps_code = t5 ? (int)*t5 : -1;
-        bool is_reg = (reg_code == 1 || reg_code == 5);
-        bool is_roam = (reg_code == 5 || ps_code == 5);
-        if (plmn && plmn[0] != 0xFFFFFFFFU) {
-            gState.mcc = (uint16_t)(plmn[0] & 0xFFFFU);
-            gState.mnc = (uint16_t)((plmn[0] >> 16) & 0xFFFFU);
-            gState.rat = plmn[2];
+    // Tags: cs status/cause/error, ps status/cause/error, mode, plmn+rat, band, roaming. "cause" is
+    // the modem's own reason, "error" the network's reject cause (255: the network rejected nothing).
+    uint32_t *inst = field(m, 0x40), *plmn = field(m, 0x80), *roaming = field(m, 0x90);
+    if (u == 0 && (!inst || *inst == 0)) {
+        int v[7];
+        for (size_t i = 0; i < COUNT(v); i++) {
+            uint32_t *p = field(m, 0x48 + i * 8);
+            v[i] = p ? (int)*p : -1;
+        }
+        // LTE data needs the PS domain only; a data SIM is normally refused CS service.
+        bool is_reg = (v[3] == REG_NORMAL_SERVICE);
+        bool has_plmn = plmn && plmn[0] != 0xFFFFFFFFU;
+        unsigned seen_mcc = has_plmn ? plmn[0] & 0xFFFFU : 0;
+        unsigned seen_mnc = has_plmn ? plmn[0] >> 16 : 0;
+        unsigned seen_rat = has_plmn ? plmn[2] : 0;
+        if (is_reg && has_plmn) {
+            gState.mcc = (uint16_t)seen_mcc;
+            gState.mnc = (uint16_t)seen_mnc;
+            gState.rat = seen_rat;
         } else if (!is_reg) {
+            // A cell camped on without service belongs to some other operator.
+            gState.mcc = gState.mnc = 0;
             gState.rat = 0;
         }
         gState.registered = is_reg;
-        gState.roaming = is_roam;
+        gState.roaming = is_reg && roaming && *roaming != 0;
         resolve_carrier_and_apn();
-        say("reg      t2=%d t3=%d t5=%d reg=%d roam=%d mcc=%u mnc=%u rat=%u(%s) carrier='%s'",
-            reg_code, t3 ? (int)*t3 : -1, ps_code, is_reg, is_roam,
-            gState.mcc, gState.mnc, gState.rat, rat_str(gState.rat), gState.carrier);
+        say("reg      cs=%d/%d/%d ps=%d/%d/%d mode=%d plmn=%u-%02u rat=%u(%s) reg=%d roam=%d",
+            v[0], v[1], v[2], v[3], v[4], v[5], v[6], seen_mcc, seen_mnc, seen_rat, rat_str(seen_rat),
+            is_reg, gState.roaming);
         if (is_reg) {
             // If SIM indication wasn't seen before reg, registration implies SIM ready
             gState.sim_ready = true;
             poll_radio_signal();
-            sm_step();
         } else {
             clear_signal_state();
-            publish_state_snapshot();
         }
+        sm_step();
+        publish_state_snapshot();
     }
     api.regIndDone(m);
     free(m);
@@ -1254,8 +1273,9 @@ static void querySIM(void) {
         int unpacked = api.simDataRspUnpack(reply);
         uint32_t *t3 = field(reply, 0x48), *t4 = field(reply, 0x50);
         say("sim      query unpack=%d tag3=%d tag4=%d", unpacked, t3 ? (int)*t3 : -1, t4 ? (int)*t4 : -1);
-        if (unpacked == 0 && t3 && *t3 == 1 && t4 && *t4 >= 2) {
-            gState.sim_ready = true;
+        if (unpacked == 0 && t3) {
+            gState.sim_code = (int)*t3;
+            gState.sim_ready = (*t3 == SIM_STATE_READY);
         }
         api.simDataRspDone(reply);
         free(reply);
@@ -1394,7 +1414,13 @@ static void ari_describe(const char *message, const unsigned char *bytes, unsign
     int taken;
     while (sscanf(fields, " %u:%u%n", &offset, &size, &taken) == 2 && used + 48 < cap) {
         fields += taken;
-        const void *p = offset + 8 <= sizeof(*m) ? field(m, offset) : NULL;
+        const uint8_t *p = offset + 8 <= sizeof(*m) ? field(m, offset) : NULL;
+        if (p && size > 8) {
+            used += (size_t)snprintf(out + used, cap - used, " %u=", offset);
+            for (unsigned i = 0; i < size && used + 3 < cap; i++)
+                used += (size_t)snprintf(out + used, cap - used, "%02x", p[i]);
+            continue;
+        }
         uint64_t value = 0;
         if (p) memcpy(&value, p, size < 8 ? size : 8);
         used += (size_t)snprintf(out + used, cap - used, p ? " %u=%llu" : " %u=-", offset, (unsigned long long)value);
@@ -1430,7 +1456,7 @@ static void probe_command(int fd, char *arguments) {
     snprintf(reply, 128, "%.*sRspCb", (int)(n - 3), message);
     if (!ari_method(reply, "6unpackEv")) snprintf(reply, 128, "%.*sRespCb", (int)(n - 3), message);
     int rc = api.send(req, gClient, ^int(unsigned char *bytes, unsigned length) {
-        char text[1024];
+        char text[3072];
         ari_describe(reply, bytes, length, fields, text, sizeof(text));
         say("probe    %s", text);
         ctl_reply(fd, "%s\n", text);
@@ -1444,7 +1470,130 @@ static void probe_command(int fd, char *arguments) {
     if (rc != 0) ctl_reply(fd, "probe: send rc=%d\n", rc);
 }
 
+// Network scan result: count, then 132-byte entries of status, ?, ?, rat, mcc/mnc.
+static void probe_scan(const unsigned char *bytes, unsigned length) {
+    void (*make)(void *, const unsigned char *, unsigned) = ari_method("IBINetIncrementalScanIndCb", "C1EPKhj");
+    void (*done)(void *) = ari_method("IBINetIncrementalScanIndCb", "D1Ev");
+    int (*unpack)(void *) = ari_method("IBINetIncrementalScanIndCb", "6unpackEv");
+    if (!make || !done || !unpack || !bytes) return;
+    AriObject *m = calloc(1, sizeof(*m));
+    make(m, bytes, length);
+    int u = unpack(m);
+    uint32_t *list = field(m, 0x48), v[4];
+    for (size_t i = 0; i < COUNT(v); i++) {
+        uint32_t *p = field(m, 0x50 + i * 8);
+        v[i] = p ? *p : 0xFFFFFFFFU;
+    }
+    say("scan     unpack=%d count=%d tags=%d/%d/%d/%d", u, list ? (int)list[0] : -1,
+        (int)v[0], (int)v[1], (int)v[2], (int)v[3]);
+    for (uint32_t i = 0; u == 0 && list && i < list[0] && i < 30; i++) {
+        const uint32_t *e = list + 1 + 33 * i;
+        say("scan     %u: %u-%02u w=%u/%u/%u/%u/%u", i, e[2] & 0xFFFFU, e[2] >> 16, e[0], e[1], e[3], e[4], e[5]);
+    }
+    done(m);
+    free(m);
+}
+
+// Reads USIM files that decide which networks the modem may use. Prints PLMNs and update states only.
+static void plmn_text(const uint8_t *b, char out[8]) {
+    if (b[0] == 0xFF) { strlcpy(out, "-", 8); return; }
+    int n = snprintf(out, 8, "%u%u%u%u%u", b[0] & 15, b[0] >> 4, b[1] & 15, b[2] & 15, b[2] >> 4);
+    if ((b[1] >> 4) != 15) snprintf(out + n, 8 - (size_t)n, "%u", b[1] >> 4);
+}
+
+static void sim_file_result(unsigned file, const unsigned char *bytes, unsigned length) {
+    void (*make)(void *, const unsigned char *, unsigned) = ari_method("IBISimFileReadBinaryRspCb", "C1EPKhj");
+    void (*done)(void *) = ari_method("IBISimFileReadBinaryRspCb", "D1Ev");
+    int (*unpack)(void *) = ari_method("IBISimFileReadBinaryRspCb", "6unpackEv");
+    if (!make || !done || !unpack || !bytes) return;
+    AriObject *m = calloc(1, sizeof(*m));
+    make(m, bytes, length);
+    int u = unpack(m);
+    uint32_t *result = field(m, 0x48);
+    uint8_t *data = field(m, 0x50);
+    uint16_t n = 0;
+    if (data) memcpy(&n, data + 2, 2);
+    char text[512] = "", one[8];
+    if (u == 0 && data && n && n < 0xE01) {
+        const uint8_t *d = data + 4;
+        unsigned step = file == 0x6F62 ? 5 : 3;
+        if (file == 0x6F07 && n >= 9) {
+            snprintf(text, sizeof(text), "home %u%u%u%u%u", d[1] >> 4, d[2] & 15, d[2] >> 4, d[3] & 15, d[3] >> 4);
+        } else if (file == 0x6FE3 && n >= 18) {
+            plmn_text(d + 12, one);
+            snprintf(text, sizeof(text), "last-tai-plmn %s eps-update-status %u", one, d[17] & 7);
+        } else if (file == 0x6F73 && n >= 14) {
+            plmn_text(d + 7, one);
+            snprintf(text, sizeof(text), "last-rai-plmn %s ps-update-status %u", one, d[13] & 7);
+        } else if (file == 0x6F7B || file == 0x6FD9 || file == 0x6F62) {
+            for (unsigned i = 0; i + step <= n && i < 30 * step; i += step) {
+                plmn_text(d + i, one);
+                strlcat(text, one, sizeof(text));
+                if (step == 5) snprintf(text + strlen(text), sizeof(text) - strlen(text), "/%02x%02x", d[i + 3], d[i + 4]);
+                strlcat(text, " ", sizeof(text));
+            }
+        }
+    }
+    say("simfile  %04x unpack=%d result=%u/%u/%u/%u len=%u %s", file, u, result ? result[0] : 99,
+        result ? result[1] : 99, result ? result[2] : 99, result ? result[3] : 99, n, text);
+    done(m);
+    free(m);
+}
+
+static void probe_simcheck(void) {
+    static const uint16_t files[] = {0x6F07, 0x6F7B, 0x6FD9, 0x6F62, 0x6FE3, 0x6F73};
+    void (*make)(void *) = ari_method("IBISimFileReadBinaryReq", "C1Ev");
+    void (*done)(void *) = ari_method("IBISimFileReadBinaryReq", "D1Ev");
+    if (!make || !done) return;
+    for (size_t i = 0; i < COUNT(files); i++) {
+        unsigned file = files[i];
+        AriObject *req = calloc(1, sizeof(*req));
+        make(req);
+        uint8_t *channel = api.allocate(1);
+        uint16_t *fid = api.allocate(2), *path = api.allocate(10);
+        *channel = 0;
+        *fid = files[i];
+        memset(path, 0, 10);
+        path[0] = 0x3F00;
+        path[1] = 0x7FFF;
+        req->words[0x40 / 8] = (uint64_t)ari_u32(0);
+        req->words[0x48 / 8] = (uint64_t)channel;
+        req->words[0x50 / 8] = (uint64_t)fid;
+        req->words[0x58 / 8] = (uint64_t)path;
+        req->words[0x60 / 8] = (uint64_t)ari_u32(0);
+        int rc = api.send(req, gClient, ^int(unsigned char *bytes, unsigned length) {
+            sim_file_result(file, bytes, length);
+            return 0;
+        });
+        if (rc != 0) say("simfile  %04x send rc=%d", file, rc);
+        done(req);
+        free(req);
+    }
+}
+
+static const struct { unsigned gmid; const char *name; unsigned tags; } kProbeIndications[] = {
+    {0x0d878000U, "IBICallPsLteAttachIndCb", 4},          {0x0d860000U, "IBICallPsFDBackOffTimeInd", 2},
+    {0x25808000U, "IBINetCellInfoIndCb", 25},             {0x25810000U, "IBINetConnectionInfoIndCb", 4},
+    {0x25928000U, "IBINetCellLteAcBarringStatusIndCb", 9}, {0x25930000U, "IBINetTimerInfoIndCb", 3},
+    {0x25940000U, "IBINetRrcConnectionRejectIndCb", 2},   {0x25948000U, "IBINetRadioConnectionStateIndCb", 3},
+    {0x21830000U, "IBINetRRCRejectInd", 1},               {0x21808000U, "IBINetNetworkModeChangeIndCb", 11},
+};
+
 static void probe_register(void) {
+    for (size_t i = 0; i < COUNT(kProbeIndications); i++) {
+        api.registerIndication(kProbeIndications[i].gmid, gClient, ^int(unsigned char *bytes, unsigned length) {
+            char fields[256] = "", text[1024];
+            for (unsigned t = 0; t < kProbeIndications[i].tags; t++)
+                snprintf(fields + strlen(fields), sizeof(fields) - strlen(fields), "%u:4 ", 64 + t * 8);
+            ari_describe(kProbeIndications[i].name, bytes, length, fields, text, sizeof(text));
+            say("ind      %s", text);
+            return 0;
+        });
+    }
+    api.registerIndication(0x1d868000U, gClient, ^int(unsigned char *bytes, unsigned length) {
+        probe_scan(bytes, length);
+        return 0;
+    });
     int b = api.registerIndication(IND_SECURITY_STATUS, gClient, ^int(unsigned char *bytes, unsigned length) {
         char text[1024];
         ari_describe("IBICallPsSecurityStatusInd", bytes, length, "64:4 72:4 80:8 88:8 96:8 104:8 112:1", text, sizeof(text));
@@ -1573,6 +1722,9 @@ static void handleCtlClient(int fd) {
 #ifdef J418_PROBE
     } else if (strncmp(line, "probe ", 6) == 0) {
         probe_command(fd, line + 6);
+    } else if (strcmp(line, "simcheck") == 0) {
+        probe_simcheck();
+        ctl_reply(fd, "ok simcheck\n");
 #endif
     } else if (strcmp(line, "attach") == 0) {
         send_attach();
