@@ -33,6 +33,9 @@
 #define ARI_SERVICE    "com.apple.commcenter.ari.rt.xpc"
 #define REAL_NVM       "/private/var/wireless/baseband_data"
 #define CTL_SOCK_PATH  "/var/run/j418_basebandd.sock"
+// This device's own ActivationTicket from its Apple activation record, base64-decoded. Root only.
+#define TICKET_PATH    "/private/var/db/j418-cellular/activation_ticket"
+#define TICKET_MAX     2048
 
 #define IND_MODE_SET        0x05878000U
 #define IND_ACT_STATUS      0x0d808000U
@@ -41,6 +44,7 @@
 #define IND_PS_RESUME       0x0d828000U
 #define IND_REG_INFO        0x1d808000U
 #define IND_SIM_DATA        0x2d840000U
+#define IND_SEC_ACTIVATION  0xfd838000U
 
 typedef int (^AriReply)(unsigned char *bytes, unsigned length);
 typedef struct { uint64_t words[128]; } AriObject;
@@ -97,6 +101,14 @@ static struct {
 
     void (*apStatusReq)(void *), (*apStatusReqDone)(void *);
     void (*cellSwitchReq)(void *), (*cellSwitchReqDone)(void *);
+
+    // Modem activation (CommCenter's IBIActivationCommandDriver)
+    void (*secRegReq)(void *), (*secRegReqDone)(void *);
+    void (*secInd)(void *, const unsigned char *, unsigned), (*secIndDone)(void *);
+    int (*secIndUnpack)(void *);
+    void (*ticketReq)(void *), (*ticketReqDone)(void *);
+    void (*ticketRsp)(void *, const unsigned char *, unsigned), (*ticketRspDone)(void *);
+    int (*ticketRspUnpack)(void *);
 
     // ApplePDPHelper (AppleIPAppender user client) — unblocks pdp_ipN TX queue
     void *(*pdpGetInstance)(void);
@@ -176,6 +188,17 @@ static const struct { void *slot; const char *name; bool optional; } kSymbols[] 
     {&api.apStatusReqDone,    "_ZN6AriSdk28ARI_IBINetIceApStatusReq_SDKD1Ev", true},
     {&api.cellSwitchReq,      "_ZN6AriSdk40ARI_IBINetIceCellularSwitchStatusReq_SDKC1Ev", true},
     {&api.cellSwitchReqDone,  "_ZN6AriSdk40ARI_IBINetIceCellularSwitchStatusReq_SDKD1Ev", true},
+
+    {&api.secRegReq,          "_ZN6AriSdk38ARI_CsiIceSecActivationRegisterReq_SDKC1Ev", true},
+    {&api.secRegReqDone,      "_ZN6AriSdk38ARI_CsiIceSecActivationRegisterReq_SDKD1Ev", true},
+    {&api.secInd,             "_ZN6AriSdk40ARI_CsiIceSecActivationRegisterIndCb_SDKC1EPKhj", true},
+    {&api.secIndDone,         "_ZN6AriSdk40ARI_CsiIceSecActivationRegisterIndCb_SDKD1Ev", true},
+    {&api.secIndUnpack,       "_ZN6AriSdk40ARI_CsiIceSecActivationRegisterIndCb_SDK6unpackEv", true},
+    {&api.ticketReq,          "_ZN6AriSdk39ARI_CsiIceSecActivationTicketSetReq_SDKC1Ev", true},
+    {&api.ticketReqDone,      "_ZN6AriSdk39ARI_CsiIceSecActivationTicketSetReq_SDKD1Ev", true},
+    {&api.ticketRsp,          "_ZN6AriSdk42ARI_CsiIceSecActivationTicketSetRespCb_SDKC1EPKhj", true},
+    {&api.ticketRspDone,      "_ZN6AriSdk42ARI_CsiIceSecActivationTicketSetRespCb_SDKD1Ev", true},
+    {&api.ticketRspUnpack,    "_ZN6AriSdk42ARI_CsiIceSecActivationTicketSetRespCb_SDK6unpackEv", true},
 
     {&api.pdpGetInstance,      "_ZN23ApplePDPHelperInterface11getInstanceEv", false},
     {&api.pdpBlockTraffic,     "_ZN23ApplePDPHelperInterface15blockPDPTrafficEjb", false},
@@ -283,6 +306,17 @@ static const char *rat_str(uint32_t rat) {
     }
 }
 
+// activation_state_t1: CommCenter reports ActivationState = true for 0 only.
+static const char *activation_str(int reported) {
+    switch (reported) {
+        case 0:  return "unknown";
+        case 1:  return "activated";
+        case 2:  return "not_activated";
+        case 3:  return "not_ready";
+        default: return "error";
+    }
+}
+
 static dispatch_queue_t gQueue = NULL;
 static int gClient = 0;
 static bool gAriReady = false;
@@ -315,6 +349,9 @@ static struct {
     time_t next_retry_at;
     time_t online_at;
     bool attach_sent;
+    int modem_activation;   // raw activation_state + 1; 0 until the modem has reported it
+    bool ticket_current;    // sent since the modem last reported not_ready
+    int tickets_sent;
 } gState;
 
 static void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
@@ -398,6 +435,7 @@ static void format_status_json(char *buf, size_t cap) {
         "\"tx_bytes\":%llu,"
         "\"rx_pkts\":%llu,"
         "\"tx_pkts\":%llu,"
+        "\"modem_activation\":\"%s\","
         "\"last_error\":\"%s\""
         "}\n",
         state_str(gState.state),
@@ -427,6 +465,7 @@ static void format_status_json(char *buf, size_t cap) {
         (unsigned long long)st.tx_bytes,
         (unsigned long long)st.rx_pkts,
         (unsigned long long)st.tx_pkts,
+        activation_str(gState.modem_activation),
         e_err);
 }
 
@@ -490,14 +529,91 @@ static void send_ap_status(bool sleeping, bool screen_on) {
     if (!gAriReady || !api.apStatusReq) return;
     AriObject *req = calloc(1, sizeof(*req));
     api.apStatusReq(req);
-    req->words[0x40 / 8] = (uint64_t)ari_u32(sleeping ? 1 : 0);
-    req->words[0x48 / 8] = (uint64_t)ari_u32(screen_on ? 1 : 0);
+    req->words[0x40 / 8] = (uint64_t)ari_u32(screen_on ? 0 : 2);  // screen_status_t2: ON 0, DIM 1, OFF 2
+    req->words[0x48 / 8] = (uint64_t)ari_u32(sleeping ? 0 : 1);   // sleep_status_t3: SLEEP 0, AWAKE 1
     int rc = api.send(req, gClient, ^int(unsigned char *b, unsigned len) {
         (void)b; (void)len;
         return 0;
     });
     say("power    IceApStatus(sleep=%d screen=%d) rc=%d", sleeping ? 1 : 0, screen_on ? 1 : 0, rc);
     api.apStatusReqDone(req);
+    free(req);
+}
+
+static void send_activation_ticket(void) {
+    if (!api.ticketReq || !api.ticketReqDone) return;
+    int file = open(TICKET_PATH, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (file < 0) {
+        say("activate no ticket at %s (%s); the modem stays unactivated", TICKET_PATH, strerror(errno));
+        return;
+    }
+    // The message carries a 16-bit length followed by a fixed 2048-byte buffer.
+    uint8_t *ticket = api.allocate(TICKET_MAX + 2);
+    memset(ticket, 0, TICKET_MAX + 2);
+    struct stat info;
+    ssize_t n = fstat(file, &info) == 0 && S_ISREG(info.st_mode) && info.st_size > 0 && info.st_size <= TICKET_MAX
+        ? read(file, ticket + 2, TICKET_MAX) : -1;
+    close(file);
+    uint16_t length = n > 0 ? (uint16_t)n : 0;
+    memcpy(ticket, &length, sizeof(length));
+    if (!length) say("activate the ticket file is empty, larger than %d bytes or unreadable", TICKET_MAX);
+
+    AriObject *req = calloc(1, sizeof(*req));
+    api.ticketReq(req);
+    req->words[0x40 / 8] = (uint64_t)ticket;   // freed with the request
+    if (length) {
+        gState.ticket_current = true;
+        gState.tickets_sent++;
+        int rc = api.send(req, gClient, ^int(unsigned char *b, unsigned len) {
+            if (!api.ticketRsp || !api.ticketRspUnpack || !api.ticketRspDone) return 0;
+            AriObject *rsp = calloc(1, sizeof(*rsp));
+            api.ticketRsp(rsp, b, len);
+            int u = api.ticketRspUnpack(rsp);
+            uint32_t *st = u == 0 ? field(rsp, 0x40) : NULL;
+            say("activate ticket rsp unpack=%d status=%d", u, st ? (int)*st : -1);
+            api.ticketRspDone(rsp);
+            free(rsp);
+            return 0;
+        });
+        say("activate ticket sent (%u bytes) rc=%d", length, rc);
+    }
+    api.ticketReqDone(req);
+    free(req);
+}
+
+// The indication also carries IMEI, ICCID and IMSI; log only the states.
+static void observeActivation(const unsigned char *bytes, unsigned length) {
+    if (!bytes || !length || !api.secInd || !api.secIndUnpack || !api.secIndDone) return;
+    AriObject *m = calloc(1, sizeof(*m));
+    api.secInd(m, bytes, length);
+    int u = api.secIndUnpack(m);
+    uint8_t *state = u == 0 ? field(m, 0x40) : NULL;
+    uint32_t *reason = u == 0 ? field(m, 0xd0) : NULL;
+    if (state) gState.modem_activation = *state + 1;
+    say("activate modem state=%d (%s) reason=%d", state ? *state : -1,
+        activation_str(gState.modem_activation), reason ? (int)*reason : -1);
+    // The modem goes back to not_ready and re-evaluates when the SIM changes; bounded in case it refuses.
+    if (state && *state == 2) gState.ticket_current = false;
+    bool wants_ticket = state && *state == 1 && !gState.ticket_current && gState.tickets_sent < 4;
+    api.secIndDone(m);
+    free(m);
+    if (wants_ticket) send_activation_ticket();
+    publish_state_snapshot();
+}
+
+static void query_activation(void) {
+    if (!api.secRegReq || !api.secRegReqDone) return;
+    AriObject *req = calloc(1, sizeof(*req));
+    api.secRegReq(req);
+    uint8_t *on = api.allocate(1);
+    *on = 1;
+    req->words[0x40 / 8] = (uint64_t)on;
+    int rc = api.send(req, gClient, ^int(unsigned char *b, unsigned len) {
+        (void)b; (void)len;
+        return 0;
+    });
+    say("activate register sent rc=%d", rc);
+    api.secRegReqDone(req);
     free(req);
 }
 
@@ -1078,6 +1194,96 @@ static void ctl_reply(int fd, const char *fmt, ...) {
     close(fd);
 }
 
+#ifdef J418_PROBE
+// Research builds only: the control socket is world-writable, so arbitrary ARI messages must not ship.
+// Prints only fields that carry no device or subscriber identifier.
+#define IND_SECURITY_STATUS 0x0d890000U
+
+static void *ari_method(const char *message, const char *suffix) {
+    char cls[128], symbol[192];
+    snprintf(cls, sizeof(cls), "ARI_%s_SDK", message);
+    snprintf(symbol, sizeof(symbol), "_ZN6AriSdk%zu%s%s", strlen(cls), cls, suffix);
+    return dlsym(RTLD_DEFAULT, symbol);
+}
+
+// Unpacks a message and prints "offset=value" for each offset:size pair in fields ("64:4 72:4").
+static void ari_describe(const char *message, const unsigned char *bytes, unsigned length,
+                         const char *fields, char *out, size_t cap) {
+    void (*make)(void *, const unsigned char *, unsigned) = ari_method(message, "C1EPKhj");
+    void (*done)(void *) = ari_method(message, "D1Ev");
+    int (*unpack)(void *) = ari_method(message, "6unpackEv");
+    if (!make || !done || !unpack || !bytes) {
+        snprintf(out, cap, "%s: %s, %u bytes", message, bytes ? "no such class" : "no data", length);
+        return;
+    }
+    AriObject *m = calloc(1, sizeof(*m));
+    make(m, bytes, length);
+    size_t used = (size_t)snprintf(out, cap, "%s len=%u unpack=%d", message, length, unpack(m));
+    unsigned offset, size;
+    int taken;
+    while (sscanf(fields, " %u:%u%n", &offset, &size, &taken) == 2 && used + 48 < cap) {
+        fields += taken;
+        const void *p = offset + 8 <= sizeof(*m) ? field(m, offset) : NULL;
+        uint64_t value = 0;
+        if (p) memcpy(&value, p, size < 8 ? size : 8);
+        used += (size_t)snprintf(out + used, cap - used, p ? " %u=%llu" : " %u=-", offset, (unsigned long long)value);
+    }
+    done(m);
+    free(m);
+}
+
+// probe <Message>Req offset:size=value ... ? offset:size ...
+static void probe_command(int fd, char *arguments) {
+    char *wanted = strchr(arguments, '?');
+    if (wanted) *wanted++ = '\0';
+    char message[96] = "";
+    int taken = 0;
+    size_t n = sscanf(arguments, "%95s%n", message, &taken) == 1 ? strlen(message) : 0;
+    void (*make)(void *) = ari_method(message, "C1Ev");
+    void (*done)(void *) = ari_method(message, "D1Ev");
+    if (n < 4 || strcmp(message + n - 3, "Req") != 0 || !make || !done) {
+        ctl_reply(fd, "probe: no request class for '%s'\n", message);
+        return;
+    }
+    AriObject *req = calloc(1, sizeof(*req));
+    make(req);
+    unsigned offset, size, value;
+    for (char *at = arguments + taken; sscanf(at, " %u:%u=%u%n", &offset, &size, &value, &taken) == 3; at += taken) {
+        if (offset % 8 || offset + 8 > sizeof(*req) || size < 1 || size > 8) continue;
+        uint64_t wide = value;
+        void *p = api.allocate(size);
+        memcpy(p, &wide, size);
+        req->words[offset / 8] = (uint64_t)p;
+    }
+    char *reply = calloc(1, 128), *fields = strdup(wanted ? wanted : "");
+    snprintf(reply, 128, "%.*sRspCb", (int)(n - 3), message);
+    if (!ari_method(reply, "6unpackEv")) snprintf(reply, 128, "%.*sRespCb", (int)(n - 3), message);
+    int rc = api.send(req, gClient, ^int(unsigned char *bytes, unsigned length) {
+        char text[1024];
+        ari_describe(reply, bytes, length, fields, text, sizeof(text));
+        say("probe    %s", text);
+        ctl_reply(fd, "%s\n", text);
+        free(reply);
+        free(fields);
+        return 0;
+    });
+    say("probe    %s sent rc=%d", message, rc);
+    done(req);
+    free(req);
+    if (rc != 0) ctl_reply(fd, "probe: send rc=%d\n", rc);
+}
+
+static void probe_register(void) {
+    int b = api.registerIndication(IND_SECURITY_STATUS, gClient, ^int(unsigned char *bytes, unsigned length) {
+        char text[1024];
+        ari_describe("IBICallPsSecurityStatusInd", bytes, length, "64:4 72:4 80:8 88:8 96:8 104:8 112:1", text, sizeof(text));
+        say("probe    %s", text);
+        return 0;
+    });
+    say("probe    indication registered %d", b);
+}
+#endif
+
 static void handleCtlClient(int fd) {
     char line[512] = {0};
     ssize_t n = read(fd, line, sizeof(line) - 1);
@@ -1193,6 +1399,10 @@ static void handleCtlClient(int fd) {
         uint32_t mval = (uint32_t)atoi(line + 8);
         send_set_mode(mval);
         ctl_reply(fd, "ok setmode %u\n", mval);
+#ifdef J418_PROBE
+    } else if (strncmp(line, "probe ", 6) == 0) {
+        probe_command(fd, line + 6);
+#endif
     } else if (strcmp(line, "attach") == 0) {
         send_attach();
         ctl_reply(fd, "ok attach\n");
@@ -1247,7 +1457,7 @@ static void startClient(dispatch_queue_t queue) {
 
     static const unsigned indications[] = {
         IND_MODE_SET, IND_REG_INFO, IND_SIM_DATA, IND_ACT_STATUS,
-        IND_CALL_STOPPED, IND_PS_SUSPEND, IND_PS_RESUME
+        IND_CALL_STOPPED, IND_PS_SUSPEND, IND_PS_RESUME, IND_SEC_ACTIVATION
     };
     for (size_t i = 0; i < COUNT(indications); i++) {
         unsigned gmid = indications[i];
@@ -1255,6 +1465,7 @@ static void startClient(dispatch_queue_t queue) {
             if (gmid == IND_SIM_DATA) observeSIM(bytes, length);
             else if (gmid == IND_REG_INFO) observeReg(bytes, length);
             else if (gmid == IND_ACT_STATUS) observeAct(bytes, length);
+            else if (gmid == IND_SEC_ACTIVATION) observeActivation(bytes, length);
             else if (gmid == IND_CALL_STOPPED) observeCallStopped(bytes, length);
             else if (gmid == IND_PS_SUSPEND) {
                 say("ps       suspended");
@@ -1276,7 +1487,11 @@ static void startClient(dispatch_queue_t queue) {
         say("ari      regind 0x%08x -> %d", gmid, res);
     }
 
+#ifdef J418_PROBE
+    probe_register();
+#endif
     gAriReady = true;
+    query_activation();
     send_ap_status(false, true);
     send_cellular_switch(gCfg.enabled && gState.service_active);
     startWatchdogTimer(queue);

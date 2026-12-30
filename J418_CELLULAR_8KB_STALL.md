@@ -7,6 +7,34 @@
 
 ---
 
+## 0. 最新结论（2026-12-30 17:30）
+
+**基带处于“未激活”状态，这是断流的首要嫌疑。未激活已实测确认；“未激活导致约 8 KB 限额”是推断，要等票据发下去之后不再断流才算证实。**
+
+实测与代码依据：
+
+- 发 `CsiIceSecActivationRegisterReq`（`0x40`: u8 = 1）后，基带回 `CsiIceSecActivationRegisterIndCb`，`activation_state_t1` 先是 2，SIM 就绪后为 **1**；`hacktivation_state_t6=0`、`activation_mode_t18=0`、`manifest_result_t23=2`，无 `failure_reason`。断流前后这些值不变。
+- 原始值含义：2=`kNotReady`、3=`kError`、4=`kMax`（驱动库 `0x1001B5198` 的名称表）。CommCenter `0x10163DBDC` 只在该值为 **0** 时写 `ActivationState = true`；值为 1 时（`0x10163E0D0`）把状态置为 2，即 `kCTPostponementStatusReady`（可激活、尚未激活）。
+- iPadOS 的做法：CommCenter 从激活记录取 `ActivationTicket`（base64，Apple 为本机签发），用 `CsiIceSecActivationTicketSetReq`（u16 长度 + 2048 字节缓冲）发给基带验证。我们的守护进程此前完全没有这一步。
+- 与现象吻合：限额是全局的、TX+RX 合计、跨 PDN/IP/APN，只有重启基带才清零，断流时没有任何错误指示。
+
+票据在哪里：
+
+- 在 iPadOS 的 Data 卷（`disk1s2`）。经用户同意尝试只读挂载，**失败**：`AKS unwrap_media_key_from_class returned 0xe00002bc`。该卷由安全隔区的密钥加密，macOS 下解不开，不要再试。
+- macOS 已挂载的各卷上没有票据。`firmware/bbticket.der` 是固件签名票据，不是激活票据。
+
+守护进程已补上这段流程：`status` 新增 `modem_activation`；把 base64 解码后的票据放到 `/private/var/db/j418-cellular/activation_ticket`（root，0600），重启守护进程即会发送。日志以 `activate` 开头，状态变为 `activated` 即成功，然后重做第 2 节的实验 5。
+
+本轮排除的项：
+
+- `DataPathSetupReq`：非 5G 分支里 CommCenter 也只填 `0x40/0x48/0x50`，与我们一致。
+- `IceApStatusReq`：字段实为 `screen_status_t2`(0x40: ON 0/DIM 1/OFF 2)、`sleep_status_t3`(0x48: SLEEP 0/AWAKE 1)。原代码命名写反，但连网时发出的值恰好正确，不是断流原因；睡眠时会误报 DIM，已修。
+- `IBICallPsSecurityStatusReq`：断流前后回应相同。
+
+调试手段：`make ../out/shims/basebandd CC="clang -DJ418_PROBE"` 构建带 `probe <Message>Req offset:size=value … ? offset:size …` 控制命令的版本。控制 socket 是 0666，正式版不要带这个开关。
+
+---
+
 ## 1. 问题现象（核心阻塞）
 
 在关闭 Wi-Fi、仅使用蜂窝数据 (`pdp_ip0`) 上网时，网页打不开：连接初期能正常收发少量数据，但**每次重启 `basebandd`（重新引导 ICE19 基带）后，只要 `pdp_ip0` 上累计 `TX + RX ≈ 8 KB`（约 `8,192 B`），数据通路就会永久断流**：
@@ -161,7 +189,7 @@
 
 ### RachelBook 远程执行与 iPad 连接规范
 - 中继工具：`~/.claude/shared/ighostvt-relay/igx`（底层 CLI：`/Applications/iGhostVT.app/Contents/MacOS/ighostvt-cli`）。
-- **严格要求：禁止每次命令都 `igx open` / `igx close`！** 直接调用 `~/.claude/shared/ighostvt-relay/igx -H RachelBook script <secs> <script>` 或 `run <secs> '<cmd>'`，`igx` 会自动复用 `~/.local/state/igx/RachelBook.sid` 中持久化的**单个**终端会话（当前会话 ID 见该文件）。
+- **严格要求：禁止每次命令都 `igx open` / `igx close`！** （注意：该会话由多个智能体共用，命令会互相拼接；并行工作时各自 `open` 一个会话并用 `-s` 全程复用。）直接调用 `~/.claude/shared/ighostvt-relay/igx -H RachelBook script <secs> <script>` 或 `run <secs> '<cmd>'`，`igx` 会自动复用 `~/.local/state/igx/RachelBook.sid` 中持久化的**单个**终端会话（当前会话 ID 见该文件）。
 - 在 RachelBook 上通过 SSH 访问真机 iPad：`ssh root@192.168.1.150`。
 - **操作约定**：
   - **严禁远程关闭 iPad 的 `en0` Wi-Fi**（SSH 依赖 `192.168.1.150`）。
