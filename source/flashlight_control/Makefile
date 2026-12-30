@@ -36,6 +36,7 @@ $(STAMP): FlashlightHost.swift FlashlightControl.swift $(VIS_SRC) $(ICON_SRC) Ho
 		--platform macosx
 	cp "$(APP)/Contents/Resources/Assets.car" "$(APPEX)/Contents/Resources/Assets.car"
 	[ -f "$(APP)/Contents/Resources/AppIcon.icns" ] && cp "$(APP)/Contents/Resources/AppIcon.icns" "$(APPEX)/Contents/Resources/AppIcon.icns" || true
+	python3 ../tools/gen_control_l10n.py flashlight "$(APP)/Contents/Resources" "$(APPEX)/Contents/Resources"
 	swiftc -O -parse-as-library -target $(TARGET) -sdk "$(SDK)" \
 		-framework AppKit -framework WidgetKit \
 		-o "$(APP)/Contents/MacOS/Flashlight" FlashlightHost.swift

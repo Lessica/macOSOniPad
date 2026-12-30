@@ -1,0 +1,774 @@
+import AppKit
+import Combine
+import SwiftUI
+import WidgetKit
+
+final class CellularStore: ObservableObject {
+    @Published var status = CellularStatus()
+    private var timer: Timer?
+
+    init() {
+        DispatchQueue.global(qos: .utility).async {
+            ControlCenterSeeder.seedIfNeeded()
+        }
+        refresh()
+        let t = Timer(timeInterval: 3.0, repeats: true) { [weak self] _ in
+            self?.refresh()
+        }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        let observer = Unmanaged.passUnretained(self).toOpaque()
+        CFNotificationCenterAddObserver(
+            center,
+            observer,
+            { _, observer, _, _, _ in
+                guard let observer else { return }
+                let store = Unmanaged<CellularStore>.fromOpaque(observer).takeUnretainedValue()
+                DispatchQueue.main.async {
+                    store.refresh()
+                }
+            },
+            CellularIPC.notifyName as CFString,
+            nil,
+            .deliverImmediately
+        )
+    }
+
+    deinit {
+        timer?.invalidate()
+        let center = CFNotificationCenterGetDarwinNotifyCenter()
+        CFNotificationCenterRemoveEveryObserver(center, Unmanaged.passUnretained(self).toOpaque())
+    }
+
+    func refresh() {
+        DispatchQueue.global(qos: .userInitiated).async {
+            let st = CellularIPC.fetchStatus()
+            DispatchQueue.main.async {
+                let controlChanged = (self.status.isOn != st.isOn) || (self.status.state != st.state)
+                if self.status != st {
+                    self.status = st
+                }
+                if controlChanged {
+                    ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+                }
+            }
+        }
+    }
+
+    func setEnabled(_ enabled: Bool) {
+        DispatchQueue.global(qos: .userInitiated).async {
+            _ = CellularIPC.sendCommand(enabled ? "enable" : "disable")
+            let st = CellularIPC.fetchStatus()
+            DispatchQueue.main.async {
+                self.status = st
+                ControlCenter.shared.reloadControls(ofKind: CellularIPC.controlKind)
+            }
+        }
+    }
+
+    func saveConfig(apn: String, ipFamily: UInt32, username: String, password: String, authType: UInt32, allowRoaming: Bool, apnChanged: Bool, roamingChanged: Bool) {
+        let a = apn.trimmingCharacters(in: .whitespacesAndNewlines)
+        let u = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let p = password.trimmingCharacters(in: .whitespacesAndNewlines)
+        DispatchQueue.global(qos: .userInitiated).async {
+            if roamingChanged {
+                _ = CellularIPC.sendCommand("set-roaming \(allowRoaming ? 1 : 0)")
+            }
+            if apnChanged {
+                _ = CellularIPC.sendCommand("set-apn \(a.isEmpty ? "-" : a) \(ipFamily) \(u.isEmpty ? "-" : u) \(p.isEmpty ? "-" : p) \(authType)")
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { self.refresh() }
+        }
+    }
+}
+
+private let kMenuWidth: CGFloat = 310
+private let kMenuInset: CGFloat = 14
+
+private final class MenuHeaderView: NSView {
+    private let titleLabel: NSTextField
+    private let toggleSwitch: NSSwitch
+    private let onToggle: (Bool) -> Void
+
+    init(onToggle: @escaping (Bool) -> Void) {
+        self.onToggle = onToggle
+        self.titleLabel = NSTextField(labelWithString: L("Cellular Data"))
+        self.toggleSwitch = NSSwitch()
+        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 30))
+
+        titleLabel.font = .systemFont(ofSize: 13, weight: .semibold)
+        titleLabel.textColor = .labelColor
+        titleLabel.translatesAutoresizingMaskIntoConstraints = false
+
+        toggleSwitch.controlSize = .regular
+        toggleSwitch.target = self
+        toggleSwitch.action = #selector(switchChanged)
+        toggleSwitch.translatesAutoresizingMaskIntoConstraints = false
+
+        addSubview(titleLabel)
+        addSubview(toggleSwitch)
+
+        NSLayoutConstraint.activate([
+            titleLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: kMenuInset),
+            titleLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
+            toggleSwitch.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -kMenuInset),
+            toggleSwitch.centerYAnchor.constraint(equalTo: centerYAnchor),
+            toggleSwitch.leadingAnchor.constraint(greaterThanOrEqualTo: titleLabel.trailingAnchor, constant: 10),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    func update(status: CellularStatus) {
+        let desired: NSControl.StateValue = status.isOn ? .on : .off
+        if toggleSwitch.state != desired {
+            toggleSwitch.state = desired
+        }
+    }
+
+    @objc private func switchChanged() {
+        onToggle(toggleSwitch.state == .on)
+    }
+}
+
+private final class MenuStatusView: NSView {
+    private let badgeView = NSView()
+    private let symbolView = NSImageView()
+    private let primaryLabel = NSTextField(labelWithString: "")
+    private let secondaryLabel = NSTextField(labelWithString: "")
+    private let ratPill = NSView()
+    private let ratLabel = NSTextField(labelWithString: "")
+    private var lastStatus = CellularStatus()
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 46))
+        setupViews()
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private func setupViews() {
+        badgeView.wantsLayer = true
+        badgeView.layer?.cornerRadius = 14
+        badgeView.translatesAutoresizingMaskIntoConstraints = false
+
+        symbolView.imageScaling = .scaleNone
+        symbolView.translatesAutoresizingMaskIntoConstraints = false
+        badgeView.addSubview(symbolView)
+
+        primaryLabel.font = .systemFont(ofSize: 13, weight: .medium)
+        primaryLabel.textColor = .labelColor
+        primaryLabel.lineBreakMode = .byTruncatingTail
+        primaryLabel.maximumNumberOfLines = 1
+        primaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        secondaryLabel.font = .systemFont(ofSize: 11, weight: .regular)
+        secondaryLabel.textColor = .secondaryLabelColor
+        secondaryLabel.lineBreakMode = .byTruncatingTail
+        secondaryLabel.maximumNumberOfLines = 1
+        secondaryLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+
+        let textStack = NSStackView(views: [primaryLabel, secondaryLabel])
+        textStack.orientation = .vertical
+        textStack.alignment = .leading
+        textStack.spacing = 2
+        textStack.translatesAutoresizingMaskIntoConstraints = false
+
+        ratPill.wantsLayer = true
+        ratPill.layer?.cornerRadius = 9
+        ratPill.translatesAutoresizingMaskIntoConstraints = false
+
+        let baseFont = NSFont.systemFont(ofSize: 11, weight: .semibold)
+        if let roundedDesc = baseFont.fontDescriptor.withDesign(.rounded),
+           let roundedFont = NSFont(descriptor: roundedDesc, size: 11) {
+            ratLabel.font = roundedFont
+        } else {
+            ratLabel.font = baseFont
+        }
+        ratLabel.textColor = .secondaryLabelColor
+        ratLabel.translatesAutoresizingMaskIntoConstraints = false
+        ratPill.addSubview(ratLabel)
+
+        addSubview(badgeView)
+        addSubview(textStack)
+        addSubview(ratPill)
+
+        NSLayoutConstraint.activate([
+            badgeView.leadingAnchor.constraint(equalTo: leadingAnchor, constant: kMenuInset),
+            badgeView.centerYAnchor.constraint(equalTo: centerYAnchor),
+            badgeView.widthAnchor.constraint(equalToConstant: 28),
+            badgeView.heightAnchor.constraint(equalToConstant: 28),
+
+            symbolView.centerXAnchor.constraint(equalTo: badgeView.centerXAnchor),
+            symbolView.centerYAnchor.constraint(equalTo: badgeView.centerYAnchor),
+
+            textStack.leadingAnchor.constraint(equalTo: badgeView.trailingAnchor, constant: 10),
+            textStack.centerYAnchor.constraint(equalTo: centerYAnchor),
+            textStack.trailingAnchor.constraint(lessThanOrEqualTo: ratPill.leadingAnchor, constant: -8),
+
+            ratPill.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -kMenuInset),
+            ratPill.centerYAnchor.constraint(equalTo: centerYAnchor),
+            ratLabel.leadingAnchor.constraint(equalTo: ratPill.leadingAnchor, constant: 7),
+            ratLabel.trailingAnchor.constraint(equalTo: ratPill.trailingAnchor, constant: -7),
+            ratLabel.topAnchor.constraint(equalTo: ratPill.topAnchor, constant: 2),
+            ratLabel.bottomAnchor.constraint(equalTo: ratPill.bottomAnchor, constant: -2),
+        ])
+    }
+
+    override func viewDidChangeEffectiveAppearance() {
+        super.viewDidChangeEffectiveAppearance()
+        applyLayerColors()
+    }
+
+    func update(status: CellularStatus) {
+        lastStatus = status
+
+        if !status.isOn {
+            primaryLabel.stringValue = L("Cellular Data")
+            secondaryLabel.stringValue = status.stateLabel
+        } else {
+            primaryLabel.stringValue = status.carrier.isEmpty ? status.stateLabel : status.localizedCarrier
+            if status.isConnected {
+                let apn = status.apn.isEmpty ? L("Automatic") : status.apn
+                secondaryLabel.stringValue = "\(status.stateLabel) · \(apn)"
+            } else {
+                secondaryLabel.stringValue = status.stateLabel
+            }
+        }
+
+        let cfg = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        if let sym = NSImage(systemSymbolName: status.symbolName, accessibilityDescription: nil)?
+            .withSymbolConfiguration(cfg) {
+            sym.isTemplate = true
+            symbolView.image = sym
+        }
+        symbolView.contentTintColor = status.isOn ? .white : .secondaryLabelColor
+
+        ratPill.isHidden = !status.isConnected
+        if status.isConnected {
+            ratLabel.stringValue = status.rat.isEmpty ? "LTE" : status.rat
+        }
+
+        applyLayerColors()
+    }
+
+    private func applyLayerColors() {
+        effectiveAppearance.performAsCurrentDrawingAppearance {
+            let badgeColor: NSColor
+            if !lastStatus.isOn {
+                badgeColor = NSColor.labelColor.withAlphaComponent(0.10)
+            } else {
+                switch lastStatus.state {
+                case "connected":
+                    badgeColor = .systemGreen
+                case "connecting", "searching", "registered":
+                    badgeColor = .systemOrange
+                case "error", "no_sim":
+                    badgeColor = .systemRed
+                default:
+                    badgeColor = NSColor.labelColor.withAlphaComponent(0.14)
+                }
+            }
+            badgeView.layer?.backgroundColor = badgeColor.cgColor
+            ratPill.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.07).cgColor
+        }
+    }
+}
+
+private final class MenuDetailsView: NSView {
+    private let stack = NSStackView()
+    private let ipRow: (row: NSView, value: NSTextField)
+    private let dnsRow: (row: NSView, value: NSTextField)
+    private let usageRow: (row: NSView, value: NSTextField)
+
+    override init(frame frameRect: NSRect) {
+        ipRow = MenuDetailsView.makeRow(label: L("IP Address"))
+        dnsRow = MenuDetailsView.makeRow(label: L("DNS"))
+        usageRow = MenuDetailsView.makeRow(label: L("Data Usage"))
+        super.init(frame: NSRect(x: 0, y: 0, width: kMenuWidth, height: 64))
+
+        stack.orientation = .vertical
+        stack.alignment = .width
+        stack.spacing = 5
+        stack.translatesAutoresizingMaskIntoConstraints = false
+        stack.addArrangedSubview(ipRow.row)
+        stack.addArrangedSubview(dnsRow.row)
+        stack.addArrangedSubview(usageRow.row)
+        addSubview(stack)
+
+        NSLayoutConstraint.activate([
+            stack.leadingAnchor.constraint(equalTo: leadingAnchor, constant: kMenuInset),
+            stack.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -kMenuInset),
+            stack.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            stack.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -8),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError() }
+
+    private static func makeRow(label: String) -> (row: NSView, value: NSTextField) {
+        let row = NSView()
+        row.translatesAutoresizingMaskIntoConstraints = false
+
+        let lbl = NSTextField(labelWithString: label)
+        lbl.font = .systemFont(ofSize: 12, weight: .regular)
+        lbl.textColor = .secondaryLabelColor
+        lbl.translatesAutoresizingMaskIntoConstraints = false
+
+        let val = NSTextField(labelWithString: "")
+        val.font = .monospacedDigitSystemFont(ofSize: 12, weight: .regular)
+        val.textColor = .labelColor
+        val.alignment = .right
+        val.lineBreakMode = .byTruncatingTail
+        val.maximumNumberOfLines = 1
+        val.translatesAutoresizingMaskIntoConstraints = false
+
+        row.addSubview(lbl)
+        row.addSubview(val)
+        NSLayoutConstraint.activate([
+            row.heightAnchor.constraint(equalToConstant: 16),
+            lbl.leadingAnchor.constraint(equalTo: row.leadingAnchor),
+            lbl.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            val.trailingAnchor.constraint(equalTo: row.trailingAnchor),
+            val.centerYAnchor.constraint(equalTo: row.centerYAnchor),
+            val.leadingAnchor.constraint(greaterThanOrEqualTo: lbl.trailingAnchor, constant: 12),
+        ])
+        return (row, val)
+    }
+
+    func update(status: CellularStatus) {
+        ipRow.value.stringValue = status.ip4
+        let hasDNS = !status.dns1.isEmpty
+        dnsRow.row.isHidden = !hasDNS
+        if hasDNS {
+            dnsRow.value.stringValue = status.dns2.isEmpty
+                ? status.dns1
+                : "\(status.dns1), \(status.dns2)"
+        }
+        usageRow.value.stringValue = "↓ \(CellularIPC.formatBytes(status.rx_bytes))  ↑ \(CellularIPC.formatBytes(status.tx_bytes))"
+
+        let visibleRows: CGFloat = hasDNS ? 3 : 2
+        let height: CGFloat = 2 + (visibleRows * 16) + ((visibleRows - 1) * 5) + 8
+        if abs(frame.size.height - height) > 0.5 || abs(frame.size.width - kMenuWidth) > 0.5 {
+            setFrameSize(NSSize(width: kMenuWidth, height: height))
+        }
+    }
+}
+
+struct SettingsView: View {
+    @ObservedObject var store: CellularStore
+    let onClose: () -> Void
+
+    @State private var enabled = true
+    @State private var apn = ""
+    @State private var username = ""
+    @State private var password = ""
+    @State private var authType: UInt32 = 0
+    @State private var ipFamily: UInt32 = 3
+    @State private var allowRoaming = false
+
+    // Original values captured on open so clicking Save without edits never triggers a reconnect.
+    @State private var origEnabled = true
+    @State private var origApn = ""
+    @State private var origUsername = ""
+    @State private var origAuthType: UInt32 = 0
+    @State private var origIpFamily: UInt32 = 3
+    @State private var origAllowRoaming = false
+
+    private var isAlreadyAutomatic: Bool {
+        apn.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        username.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty &&
+        password.isEmpty &&
+        authType == 0 &&
+        ipFamily == 3
+    }
+
+    // Non-scrolling native macOS System Settings grouped-card layout:
+    // - Zero NSScrollView (prevents touch-drag PerfRegulatorStart abort on iPadOS kernel).
+    // - Exact 14pt horizontal inset shared by section titles, row labels, dividers, and trailing controls.
+    // - Standard macOS dialog footer: Reset to Automatic (left) + Cancel / OK (right), closing on commit.
+    var body: some View {
+        VStack(alignment: .leading, spacing: 20) {
+            settingsSection(title: L("Connection & Roaming")) {
+                VStack(spacing: 0) {
+                    settingsRow(label: L("Cellular Data")) {
+                        Toggle("", isOn: $enabled)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .fixedSize()
+                    }
+                    rowDivider
+                    settingsRow(label: L("Data Roaming")) {
+                        Toggle("", isOn: $allowRoaming)
+                            .toggleStyle(.switch)
+                            .controlSize(.small)
+                            .labelsHidden()
+                            .fixedSize()
+                    }
+                    rowDivider
+                    settingsRow(label: L("IP Protocol")) {
+                        nativeDropdown(
+                            selectionLabel: ipFamilyLabel(ipFamily),
+                            options: [
+                                (UInt32(3), L("IPv4 & IPv6 (Automatic)")),
+                                (UInt32(1), L("IPv4 Only")),
+                                (UInt32(2), L("IPv6 Only")),
+                            ],
+                            selection: $ipFamily
+                        )
+                    }
+                }
+            }
+
+            settingsSection(title: L("Cellular Data Network")) {
+                VStack(spacing: 0) {
+                    settingsRow(label: L("APN")) {
+                        TextField("", text: $apn, prompt: Text(L("Automatic (Carrier Default)")))
+                            .textFieldStyle(.plain)
+                            .multilineTextAlignment(.trailing)
+                            .font(.system(size: 13))
+                            .frame(maxWidth: 240, alignment: .trailing)
+                    }
+                    rowDivider
+                    settingsRow(label: L("Username")) {
+                        TextField("", text: $username, prompt: Text(L("Optional")))
+                            .textFieldStyle(.plain)
+                            .multilineTextAlignment(.trailing)
+                            .font(.system(size: 13))
+                            .frame(maxWidth: 240, alignment: .trailing)
+                    }
+                    rowDivider
+                    settingsRow(label: L("Password")) {
+                        SecureField("", text: $password, prompt: Text(L("Optional")))
+                            .textFieldStyle(.plain)
+                            .multilineTextAlignment(.trailing)
+                            .font(.system(size: 13))
+                            .frame(maxWidth: 240, alignment: .trailing)
+                    }
+                    rowDivider
+                    settingsRow(label: L("Authentication")) {
+                        nativeDropdown(
+                            selectionLabel: authTypeLabel(authType),
+                            options: [
+                                (UInt32(0), L("None")),
+                                (UInt32(1), "PAP"),
+                                (UInt32(2), "CHAP"),
+                            ],
+                            selection: $authType
+                        )
+                    }
+                }
+            }
+
+            HStack(spacing: 10) {
+                Button(L("Reset to Automatic")) {
+                    apn = ""
+                    username = ""
+                    password = ""
+                    authType = 0
+                    ipFamily = 3
+                }
+                .disabled(isAlreadyAutomatic)
+
+                Spacer()
+
+                Button(L("Cancel")) {
+                    onClose()
+                }
+                .keyboardShortcut(.cancelAction)
+
+                Button(L("Save")) {
+                    commitAndClose()
+                }
+                .keyboardShortcut(.defaultAction)
+                .buttonStyle(.borderedProminent)
+            }
+            .padding(.top, 2)
+        }
+        .padding(.top, 20)
+        .padding(.horizontal, 20)
+        .padding(.bottom, 18)
+        .frame(width: 480)
+        .background(Color(nsColor: .windowBackgroundColor))
+        .fixedSize()
+        .onAppear {
+            loadFromStore()
+        }
+    }
+
+    private var rowDivider: some View {
+        Divider()
+            .padding(.horizontal, 14)
+    }
+
+    private func settingsSection<Content: View>(title: String, @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Text(title)
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .padding(.leading, 14)
+            content()
+                .background(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .fill(Color(nsColor: .controlBackgroundColor))
+                )
+                .overlay(
+                    RoundedRectangle(cornerRadius: 10, style: .continuous)
+                        .stroke(Color(nsColor: .separatorColor).opacity(0.45), lineWidth: 0.5)
+                )
+        }
+    }
+
+    private func settingsRow<Control: View>(label: String, @ViewBuilder control: () -> Control) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            Text(label)
+                .font(.system(size: 13))
+                .foregroundStyle(.primary)
+                .fixedSize(horizontal: true, vertical: false)
+            Spacer(minLength: 16)
+            control()
+        }
+        .padding(.horizontal, 14)
+        .frame(minHeight: 38)
+    }
+
+    private func ipFamilyLabel(_ v: UInt32) -> String {
+        switch v {
+        case 1: return L("IPv4 Only")
+        case 2: return L("IPv6 Only")
+        default: return L("IPv4 & IPv6 (Automatic)")
+        }
+    }
+
+    private func authTypeLabel(_ v: UInt32) -> String {
+        switch v {
+        case 1: return "PAP"
+        case 2: return "CHAP"
+        default: return L("None")
+        }
+    }
+
+    private func nativeDropdown<T: Hashable>(
+        selectionLabel: String,
+        options: [(T, String)],
+        selection: Binding<T>
+    ) -> some View {
+        Menu {
+            ForEach(options, id: \.0) { value, title in
+                Button {
+                    selection.wrappedValue = value
+                } label: {
+                    if selection.wrappedValue == value {
+                        Label(title, systemImage: "checkmark")
+                    } else {
+                        Text(title)
+                    }
+                }
+            }
+        } label: {
+            // Single interpolated Text keeps the chevron strictly on the trailing edge in AppKit Menu.
+            Text("\(Text(selectionLabel).font(.system(size: 13)).foregroundStyle(.primary))  \(Text(Image(systemName: "chevron.up.chevron.down")).font(.system(size: 10, weight: .semibold)).foregroundStyle(.secondary).baselineOffset(0.5))")
+                .contentShape(Rectangle())
+        }
+        .menuStyle(.borderlessButton)
+        .menuIndicator(.hidden)
+        .fixedSize()
+    }
+
+    private func loadFromStore() {
+        let st = CellularIPC.fetchStatus()
+        enabled = st.isOn
+        apn = st.configured_apn
+        username = st.username
+        password = ""
+        authType = st.auth_type
+        ipFamily = st.ip_family == 0 ? 3 : st.ip_family
+        allowRoaming = st.allow_roaming
+
+        origEnabled = enabled
+        origApn = apn
+        origUsername = username
+        origAuthType = authType
+        origIpFamily = ipFamily
+        origAllowRoaming = allowRoaming
+    }
+
+    private func commitAndClose() {
+        let trimmedApn = apn.trimmingCharacters(in: .whitespacesAndNewlines)
+        let trimmedUser = username.trimmingCharacters(in: .whitespacesAndNewlines)
+        let apnChanged = (trimmedApn != origApn) ||
+                         (trimmedUser != origUsername) ||
+                         !password.isEmpty ||
+                         (authType != origAuthType) ||
+                         (ipFamily != origIpFamily)
+        let roamingChanged = (allowRoaming != origAllowRoaming)
+        let enabledChanged = (enabled != origEnabled)
+
+        if enabledChanged {
+            store.setEnabled(enabled)
+        }
+        if apnChanged || roamingChanged {
+            store.saveConfig(
+                apn: trimmedApn,
+                ipFamily: ipFamily,
+                username: trimmedUser,
+                password: password,
+                authType: authType,
+                allowRoaming: allowRoaming,
+                apnChanged: apnChanged,
+                roamingChanged: roamingChanged
+            )
+        }
+        onClose()
+    }
+}
+
+private func menuBarSymbolImage(named name: String) -> NSImage {
+    // Native macOS Control Center menu bar icons are ~15.5pt medium.
+    let cfg = NSImage.SymbolConfiguration(pointSize: 15.5, weight: .medium)
+    if let base = NSImage(systemSymbolName: name, accessibilityDescription: L("Cellular Data")),
+       let sized = base.withSymbolConfiguration(cfg) {
+        sized.isTemplate = true
+        return sized
+    }
+    let fallback = NSImage(systemSymbolName: name, accessibilityDescription: L("Cellular Data")) ?? NSImage()
+    fallback.isTemplate = true
+    return fallback
+}
+
+final class AppDelegate: NSObject, NSApplicationDelegate, NSMenuDelegate, NSWindowDelegate {
+    private let store = CellularStore()
+    private var cancellable: AnyCancellable?
+    private var statusItem: NSStatusItem!
+    private let menu = NSMenu()
+
+    private lazy var headerView = MenuHeaderView { [weak self] enabled in
+        self?.store.setEnabled(enabled)
+    }
+    private let statusView = MenuStatusView()
+    private let detailsView = MenuDetailsView()
+    private let detailsItem = NSMenuItem()
+    private var settingsWindow: NSWindow?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+        if let button = statusItem.button {
+            button.image = menuBarSymbolImage(named: store.status.symbolName)
+        }
+
+        menu.delegate = self
+        menu.autoenablesItems = false
+        menu.minimumWidth = kMenuWidth
+
+        let headerItem = NSMenuItem()
+        headerItem.view = headerView
+        menu.addItem(headerItem)
+
+        menu.addItem(.separator())
+
+        let statusRowItem = NSMenuItem()
+        statusRowItem.view = statusView
+        menu.addItem(statusRowItem)
+
+        detailsItem.view = detailsView
+        detailsItem.isHidden = true
+        menu.addItem(detailsItem)
+
+        menu.addItem(.separator())
+
+        let cellularSettingsItem = NSMenuItem(
+            title: L("Cellular Settings…"),
+            action: #selector(openCellularSettings),
+            keyEquivalent: ""
+        )
+        cellularSettingsItem.target = self
+        cellularSettingsItem.isEnabled = true
+        menu.addItem(cellularSettingsItem)
+
+        let networkSettingsItem = NSMenuItem(
+            title: L("Network Settings…"),
+            action: #selector(openNetworkSettings),
+            keyEquivalent: ""
+        )
+        networkSettingsItem.target = self
+        networkSettingsItem.isEnabled = true
+        menu.addItem(networkSettingsItem)
+
+        statusItem.menu = menu
+
+        cancellable = store.$status
+            .receive(on: DispatchQueue.main)
+            .sink { [weak self] st in
+                self?.applyStatus(st)
+            }
+        applyStatus(store.status)
+    }
+
+    func menuWillOpen(_ menu: NSMenu) {
+        store.refresh()
+        applyStatus(store.status)
+    }
+
+    private func applyStatus(_ status: CellularStatus) {
+        if let button = statusItem?.button {
+            button.image = menuBarSymbolImage(named: status.symbolName)
+        }
+        headerView.update(status: status)
+        statusView.update(status: status)
+        let showDetails = status.isConnected && !status.ip4.isEmpty
+        detailsItem.isHidden = !showDetails
+        if showDetails {
+            detailsView.update(status: status)
+        }
+    }
+
+    @objc private func openCellularSettings() {
+        NSApp.activate(ignoringOtherApps: true)
+        if let win = settingsWindow {
+            win.makeKeyAndOrderFront(nil)
+            return
+        }
+        let root = SettingsView(store: store, onClose: { [weak self] in
+            self?.settingsWindow?.close()
+        })
+        let host = NSHostingController(rootView: root)
+        let win = NSWindow(contentViewController: host)
+        win.title = L("Cellular Settings")
+        win.styleMask = [.titled, .closable]
+        win.isReleasedWhenClosed = false
+        win.delegate = self
+        win.layoutIfNeeded()
+        win.center()
+        win.setFrameAutosaveName("CellularSettingsWindow")
+        win.makeKeyAndOrderFront(nil)
+        settingsWindow = win
+    }
+
+    @objc private func openNetworkSettings() {
+        if let url = URL(string: "x-apple.systempreferences:com.apple.Network-Settings.extension") {
+            NSWorkspace.shared.open(url)
+        }
+    }
+
+    func windowWillClose(_ notification: Notification) {
+        if (notification.object as? NSWindow) === settingsWindow {
+            settingsWindow = nil
+        }
+    }
+}
+
+@main
+final class CellularControlMain {
+    private static let appDelegate = AppDelegate()
+
+    static func main() {
+        let app = NSApplication.shared
+        app.delegate = appDelegate
+        app.run()
+    }
+}
