@@ -15,6 +15,9 @@ VIS_SRC="$REPO_SRC/rotation_control/ControlVisibilityFix.m"
 TEAMID_PY="$REPO_SRC/rotation_control/patch_teamid.py"
 L10N_PY="$REPO_SRC/tools/gen_control_l10n.py"
 
+# make only checks that the bundle exists, so do not leave half of one behind
+trap 'rc=$?; [ "$rc" -eq 0 ] || rm -rf "$APP"; exit "$rc"' EXIT
+
 rm -rf "$APP" "$OUTDIR/CellularControl.app" "$BUILD"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources" \
          "$APPEX/Contents/MacOS" "$APPEX/Contents/Resources" \
@@ -24,7 +27,8 @@ cp "$SCRIPT_DIR/Info.plist" "$APP/Contents/Info.plist"
 cp "$SCRIPT_DIR/WidgetInfo.plist" "$APPEX/Contents/Info.plist"
 
 echo "[CellularControl] Compiling AppIcon.icon..."
-xcrun actool "$SCRIPT_DIR/AppIcon.icon" \
+python3 "$REPO_SRC/tools/icon_compat.py" "$SCRIPT_DIR/AppIcon.icon" "$BUILD/AppIcon.icon"
+xcrun actool "$BUILD/AppIcon.icon" \
   --compile "$APP/Contents/Resources" \
   --output-format human-readable-text --warnings --errors \
   --output-partial-info-plist "$BUILD/.icon_partial.plist" \
