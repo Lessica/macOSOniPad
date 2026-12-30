@@ -506,16 +506,27 @@ if [ -d "$REPO/out/flashlight_control/Flashlight.app" ]; then
     cp "$REPO/out/flashlight_control/Flashlight.app/Contents/PlugIns/FlashlightControl.appex/Contents/MacOS/FlashlightControl" "$TRANSPLANTED_DIR/FlashlightControl"
 fi
 
-# Optional J418 built-in ICE19 LTE cellular stack (daemon + gestalt shim + Control Center app)
-if [ "${BOARD:-}" = "j418" ] || [ "${MACOSONIPAD_CELLULAR:-0}" = "1" ]; then
+# Optional J418/J421 built-in ICE19 LTE cellular stack (daemon + bootstrap + gestalt shim + Control Center app)
+if [ "${BOARD:-}" = "j418" ] || [ "${BOARD:-}" = "j421" ] || [ "${MACOSONIPAD_CELLULAR:-0}" = "1" ]; then
     make -C "$REPO/shims" j418-cellular >/dev/null
     mkdir -p "$TARGET/private/var/db/j418-cellular" \
              "$TARGET/Library/LaunchDaemons" \
              "$TARGET/Library/LaunchAgents" \
              "$TARGET/Applications"
+    chmod 700 "$TARGET/private/var/db/j418-cellular"
     install -m 755 "$REPO/out/shims/basebandd" "$TARGET/private/var/db/j418-cellular/basebandd"
     install -m 755 "$REPO/out/shims/j418_gestalt_shim.dylib" "$TARGET/private/var/db/j418-cellular/j418_gestalt_shim.dylib"
+    install -m 755 "$REPO/shims/j418-cellular-bootstrap.sh" "$TARGET/private/var/db/j418-cellular/j418-cellular-bootstrap.sh"
     install -m 644 "$REPO/shims/com.macosonipad.basebandd.plist" "$TARGET/Library/LaunchDaemons/com.macosonipad.basebandd.plist"
+    CELL_TKT="${CELLULAR_TICKET:-${PERSONAL_DIR:-$SCRATCH_DIR/personal}/activation_ticket}"
+    if [ -s "$CELL_TKT" ]; then
+        echo "  [*] Staging per-device cellular activation ticket (mode 0600)..."
+        install -m 600 "$CELL_TKT" "$TARGET/private/var/db/j418-cellular/activation_ticket"
+        maybe_chown root:wheel "$TARGET/private/var/db/j418-cellular/activation_ticket"
+    else
+        echo "  [!] Cellular activation ticket not found at $CELL_TKT (run ./start.sh fetch-cellular-ticket to unlock full LTE throughput)."
+    fi
+    maybe_chown -R root:wheel "$TARGET/private/var/db/j418-cellular"
     if [ -d "$REPO/out/shims/Cellular Data.app" ]; then
         rm -rf "$TARGET/Applications/CellularControl.app" "$TARGET/Applications/Cellular Data.app"
         ditto "$REPO/out/shims/Cellular Data.app" "$TARGET/Applications/Cellular Data.app"
@@ -855,6 +866,44 @@ cat > "$PBT_DST/Contents/Info.plist" <<PLIST
 PLIST
 /usr/bin/codesign -f -s - --timestamp=none "$PBT_DST/Contents/MacOS/Platform-Bluetooth" >/dev/null 2>&1
 cp "$PBT_DST/Contents/MacOS/Platform-Bluetooth" "$TRANSPLANTED_DIR/Platform-Bluetooth"
+
+# 6f. J418/J421 ICE19 cellular telephony libraries (26 iPadOS DSC images for basebandd)
+if [ "${BOARD:-}" = "j418" ] || [ "${BOARD:-}" = "j421" ] || [ "${MACOSONIPAD_CELLULAR:-0}" = "1" ]; then
+    echo "[6f] Uncaching & retagging 26 iPadOS telephony libraries for built-in LTE cellular..."
+    CELL_LIBS_DST="$TARGET/private/var/db/j418-cellular/libs"
+    mkdir -p "$CELL_LIBS_DST"
+    for cell_img in \
+        /System/Library/PrivateFrameworks/AppleBasebandLink.framework/AppleBasebandLink \
+        /System/Library/PrivateFrameworks/AppleMipcRouter.framework/AppleMipcRouter \
+        /System/Library/PrivateFrameworks/ApplePDPHelper.framework/ApplePDPHelper \
+        /usr/lib/libARI.dylib \
+        /usr/lib/libARIServer.dylib \
+        /usr/lib/libBasebandSharedServices.dylib \
+        /usr/lib/libBBUpdaterDynamic.dylib \
+        /usr/lib/libETLDLOADDynamic.dylib \
+        /usr/lib/libETLDynamic.dylib \
+        /usr/lib/libETLEFSDumpDynamic.dylib \
+        /usr/lib/libETLSAHDynamic.dylib \
+        /usr/lib/libFDR.dylib \
+        /usr/lib/libFDRDecode.dylib \
+        /usr/lib/libHDLCDynamic.dylib \
+        /usr/lib/libHSFilerDynamic.dylib \
+        /usr/lib/libICEClient.dylib \
+        /usr/lib/libIOABP.dylib \
+        /usr/lib/libIOACIPC.dylib \
+        /usr/lib/libIOACIPCBB.dylib \
+        /usr/lib/libKTLDynamic.dylib \
+        /usr/lib/libMIPCSdk.dylib \
+        /usr/lib/libPCITransport.dylib \
+        /usr/lib/libRemoteTelephonyTransport.dylib \
+        /usr/lib/libTelephonyBasebandDynamic.dylib \
+        /usr/lib/libTelephonyCapabilities.dylib \
+        /usr/lib/libTelephonyUtilDynamic.dylib; do
+        cell_base="$(basename "$cell_img")"
+        extract_and_retag "$cell_img" "j418_cell_${cell_base}" "$CELL_LIBS_DST${cell_img}"
+    done
+    maybe_chown -R root:wheel "$CELL_LIBS_DST"
+fi
 
 OOBP_DST="$TARGET/System/Library/CoreAccessories/PlugIns/Features/OOBBTPairing-iOS.feature"
 rm -rf "$OOBP_DST"

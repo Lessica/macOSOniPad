@@ -6,7 +6,7 @@
 	<string>com.macosonipad.basebandd</string>
 	<key>ProgramArguments</key>
 	<array>
-		<string>/private/var/db/j418-cellular/basebandd</string>
+		<string>/private/var/db/j418-cellular/j418-cellular-bootstrap.sh</string>
 		<string>run</string>
 		<string>--power-on</string>
 		<string>--libs</string>
@@ -18,11 +18,6 @@
 		<string>--system-root</string>
 		<string>/private/var/db/j418-cellular/root</string>
 	</array>
-	<key>EnvironmentVariables</key>
-	<dict>
-		<key>DYLD_INSERT_LIBRARIES</key>
-		<string>/private/var/db/j418-cellular/j418_gestalt_shim.dylib</string>
-	</dict>
 	<key>MachServices</key>
 	<dict>
 		<key>com.apple.commcenter.ari.rt.xpc</key>

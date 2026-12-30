@@ -157,8 +157,8 @@ static bool sc_ensure_service_exists(const char *opt_ip4, const char *opt_dns1, 
                 @"Type": @"Ethernet",
                 @"UserDefinedName": @"Cellular",
             };
-            svc[@"IPv4"] = @{ @"ConfigMethod": @"Manual" };
-            svc[@"IPv6"] = @{ @"ConfigMethod": @"Automatic" };
+            svc[@"IPv4"] = @{ @"ConfigMethod": @"Manual", @"__INACTIVE__": @YES };
+            svc[@"IPv6"] = @{ @"ConfigMethod": @"Automatic", @"__INACTIVE__": @YES };
             svc[@"DNS"] = @{};
             svc[@"Proxies"] = @{
                 @"ExceptionsList": @[@"*.local", @"169.254/16"],
@@ -181,6 +181,24 @@ static bool sc_ensure_service_exists(const char *opt_ip4, const char *opt_dns1, 
             }
         }
 
+        // Keep IPConfiguration hands-off on pdp_ip0: bringing pdp_ip0 UP at boot before
+        // basebandd loads ICE19 firmware leaves AppleConvergedIPCSkywalkMemorySegment unprepared
+        // and panics the kernel, and IPConfiguration Manual mode also overwrites carrier DNS.
+        // basebandd manages pdp_ip0 directly and publishes IPv4/DNS state via SCDynamicStore.
+        NSDictionary *curV4 = svc[@"IPv4"];
+        if (![curV4 isKindOfClass:[NSDictionary class]] ||
+            ![curV4[@"__INACTIVE__"] isEqual:@YES] ||
+            curV4[@"Addresses"] != nil) {
+            svc[@"IPv4"] = @{ @"ConfigMethod": @"Manual", @"__INACTIVE__": @YES };
+            dirty = true;
+        }
+        NSDictionary *curV6 = svc[@"IPv6"];
+        if (![curV6 isKindOfClass:[NSDictionary class]] ||
+            ![curV6[@"__INACTIVE__"] isEqual:@YES]) {
+            svc[@"IPv6"] = @{ @"ConfigMethod": @"Automatic", @"__INACTIVE__": @YES };
+            dirty = true;
+        }
+
         if (set_active_override == 0) {
             if (![svc[@"__INACTIVE__"] isEqual:@1]) {
                 svc[@"__INACTIVE__"] = @1;
@@ -193,30 +211,7 @@ static bool sc_ensure_service_exists(const char *opt_ip4, const char *opt_dns1, 
             }
         }
 
-        // Enforce carrier-assigned Manual IPv4 while connected (prevents accidental edits in Network pane
-        // from breaking pdp_ip0 routing, while still letting the user edit DNS, Proxies, and Service Order).
-        if (opt_ip4 && opt_ip4[0]) {
-            NSMutableDictionary *ipv4 = [svc[@"IPv4"] isKindOfClass:[NSDictionary class]]
-                ? [svc[@"IPv4"] mutableCopy]
-                : [NSMutableDictionary dictionary];
-            NSString *cm = ipv4[@"ConfigMethod"] ?: @"";
-            NSString *ipStr = [NSString stringWithUTF8String:opt_ip4];
-            NSArray *curAddrs = ipv4[@"Addresses"];
-            if (![cm isEqualToString:@"Manual"] ||
-                ![curAddrs isKindOfClass:[NSArray class]] ||
-                curAddrs.count != 1 || ![curAddrs[0] isEqualToString:ipStr] ||
-                ![ipv4[@"Router"] isEqualToString:ipStr]) {
-                ipv4[@"ConfigMethod"] = @"Manual";
-                ipv4[@"Addresses"] = @[ipStr];
-                ipv4[@"SubnetMasks"] = @[@"255.255.255.255"];
-                ipv4[@"Router"] = ipStr;
-                svc[@"IPv4"] = ipv4;
-                dirty = true;
-            }
-        }
-
-        // Only populate DNS if empty (never overwrite user-configured DNS servers!)
-        (void)opt_dns1; (void)opt_dns2;
+        (void)opt_ip4; (void)opt_dns1; (void)opt_dns2;
 
         if (dirty) {
             SCPreferencesPathSetValue(prefs, (__bridge CFStringRef)svcPath, (__bridge CFDictionaryRef)svc);
@@ -270,9 +265,9 @@ static void sc_prefs_callback(SCPreferencesRef prefs, SCPreferencesNotification 
         if (active != gLastKnownActive) {
             gLastKnownActive = active;
             if (gActiveCb) gActiveCb(active);
-        } else if (active && gConnectedIP4[0]) {
-            // Re-enforce carrier IPv4 if user accidentally modified TCP/IP in Network pane
-            sc_ensure_service_exists(gConnectedIP4, gConnectedDNS1, gConnectedDNS2, -1, NULL);
+        } else {
+            // Keep IPConfiguration disabled on pdp_ip0 if someone toggles TCP/IP in Network pane
+            sc_ensure_service_exists(NULL, NULL, NULL, -1, NULL);
         }
     }
 }
@@ -387,10 +382,41 @@ void j418_sc_cleanup(void) {
     }
 }
 
+static void if_flush_addrs(const char *ifname, const char *keep_ip6) {
+    struct ifaddrs *ifap = NULL;
+    if (getifaddrs(&ifap) != 0) return;
+    for (struct ifaddrs *p = ifap; p; p = p->ifa_next) {
+        if (!p->ifa_name || strcmp(p->ifa_name, ifname) != 0 || !p->ifa_addr) continue;
+        if (p->ifa_addr->sa_family == AF_INET6) {
+            struct sockaddr_in6 *sin6 = (struct sockaddr_in6 *)p->ifa_addr;
+            struct in6_addr addr = sin6->sin6_addr;
+            // Clear embedded KAME scope id in fe80:: addresses before formatting
+            if (IN6_IS_ADDR_LINKLOCAL(&addr)) {
+                addr.s6_addr[2] = 0;
+                addr.s6_addr[3] = 0;
+            }
+            char buf[INET6_ADDRSTRLEN] = {0};
+            if (inet_ntop(AF_INET6, &addr, buf, sizeof(buf))) {
+                if (keep_ip6 && keep_ip6[0] && strcmp(buf, keep_ip6) == 0) continue;
+                char scoped[INET6_ADDRSTRLEN + 32];
+                if (IN6_IS_ADDR_LINKLOCAL(&addr))
+                    snprintf(scoped, sizeof(scoped), "%s%%%s", buf, ifname);
+                else
+                    strlcpy(scoped, buf, sizeof(scoped));
+                char *del6[] = { "/sbin/ifconfig", (char *)ifname, "inet6", scoped, "delete", NULL };
+                (void)run_tool("/sbin/ifconfig", del6);
+            }
+        }
+    }
+    freeifaddrs(ifap);
+}
+
 bool j418_if_configure_up(const char *ifname, const char *ip4, const char *ip6_ll, uint32_t mtu) {
     if (!ifname || !ifname[0]) return false;
     char mtu_buf[16];
     snprintf(mtu_buf, sizeof(mtu_buf), "%u", mtu ? mtu : 1400);
+
+    if_flush_addrs(ifname, ip6_ll);
 
     if (ip4 && ip4[0]) {
         char *argv[] = {
@@ -422,6 +448,7 @@ bool j418_if_configure_down(const char *ifname) {
     if (!ifname || !ifname[0]) return false;
     char *del_rt[] = { "/sbin/route", "-n", "delete", "-net", "default", "-ifscope", (char *)ifname, NULL };
     (void)run_tool("/sbin/route", del_rt);
+    if_flush_addrs(ifname, NULL);
     char *argv[] = { "/sbin/ifconfig", (char *)ifname, "down", NULL };
     return run_tool("/sbin/ifconfig", argv) == 0;
 }
