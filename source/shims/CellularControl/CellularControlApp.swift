@@ -292,11 +292,12 @@ private struct MenuBarPanelView: View {
         }
         switch store.status.state {
         case "connected":
-            return .green
+            // Concrete sRGB Apple Cellular green (avoids Liquid Glass vibrancy washout of semantic .green)
+            return Color(red: 0.16, green: 0.74, blue: 0.28)
         case "connecting", "searching", "registered":
-            return .orange
+            return Color(red: 0.96, green: 0.56, blue: 0.08)
         case "error", "no_sim":
-            return .red
+            return Color(red: 0.92, green: 0.24, blue: 0.22)
         default:
             return Color.primary.opacity(0.14)
         }
@@ -340,6 +341,8 @@ private struct MenuBarPanelView: View {
                         .font(.system(size: 13, weight: .semibold))
                         .foregroundStyle(store.status.isOn ? Color.white : Color.secondary)
                 }
+                .compositingGroup()
+                .blendMode(.normal)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(primaryStatusTitle)
