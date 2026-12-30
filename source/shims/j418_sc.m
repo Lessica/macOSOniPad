@@ -11,6 +11,7 @@
 #include <net/route.h>
 #include <netinet/in.h>
 #include <notify.h>
+#include <poll.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <string.h>
@@ -18,6 +19,7 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#include <time.h>
 #include <unistd.h>
 
 extern char **environ;
@@ -296,10 +298,11 @@ void j418_sc_set_service_active(bool active) {
     gLastKnownActive = cur;
 }
 
-void j418_sc_publish_connected(const char *ip4, const char *ip6_ll,
+void j418_sc_publish_connected(const char *ip4,
+                               const char *ip6_global, uint32_t ip6_prefix_len, const char *ip6_router,
                                const char *dns1, const char *dns2,
+                               const char *dns6_1, const char *dns6_2,
                                uint32_t mtu) {
-    (void)ip6_ll;
     (void)mtu;
     @autoreleasepool {
         if (!gStore) gStore = SCDynamicStoreCreate(NULL, CFSTR("com.macosonipad.basebandd"), NULL, NULL);
@@ -310,6 +313,7 @@ void j418_sc_publish_connected(const char *ip4, const char *ip6_ll,
         NSString *kLink = [NSString stringWithFormat:@"State:/Network/Interface/%@/Link", kIfName];
         NSString *kLQ   = [NSString stringWithFormat:@"State:/Network/Interface/%@/LinkQuality", kIfName];
         NSString *kV4   = [NSString stringWithFormat:@"State:/Network/Service/%@/IPv4", kSvcID];
+        NSString *kV6   = [NSString stringWithFormat:@"State:/Network/Service/%@/IPv6", kSvcID];
         NSString *kDNS  = [NSString stringWithFormat:@"State:/Network/Service/%@/DNS", kSvcID];
 
         SCDynamicStoreSetValue(gStore, (__bridge CFStringRef)kLink, (__bridge CFDictionaryRef)@{@"Active": @YES});
@@ -323,12 +327,35 @@ void j418_sc_publish_connected(const char *ip4, const char *ip6_ll,
                 @"Router": ipStr,
                 @"InterfaceName": kIfName,
             });
+        } else {
+            SCDynamicStoreRemoveValue(gStore, (__bridge CFStringRef)kV4);
+        }
+
+        if (ip6_global && ip6_global[0]) {
+            NSString *ip6Str = [NSString stringWithUTF8String:ip6_global];
+            NSString *rtrStr = (ip6_router && ip6_router[0])
+                ? [NSString stringWithUTF8String:ip6_router]
+                : @"fe80::1";
+            uint32_t plen = (ip6_prefix_len >= 1 && ip6_prefix_len <= 128) ? ip6_prefix_len : 64;
+            SCDynamicStoreSetValue(gStore, (__bridge CFStringRef)kV6, (__bridge CFDictionaryRef)@{
+                @"Addresses": @[ip6Str],
+                @"PrefixLength": @[@(plen)],
+                @"Router": rtrStr,
+                @"InterfaceName": kIfName,
+            });
+        } else {
+            SCDynamicStoreRemoveValue(gStore, (__bridge CFStringRef)kV6);
         }
 
         NSMutableArray *dnsList = [NSMutableArray array];
-        if (dns1 && dns1[0]) [dnsList addObject:[NSString stringWithUTF8String:dns1]];
-        if (dns2 && dns2[0] && (!dns1 || strcmp(dns1, dns2) != 0))
-            [dnsList addObject:[NSString stringWithUTF8String:dns2]];
+        const char *dnsCandidates[4] = { dns1, dns2, dns6_1, dns6_2 };
+        for (int i = 0; i < 4; i++) {
+            if (!dnsCandidates[i] || !dnsCandidates[i][0]) continue;
+            NSString *entry = [NSString stringWithUTF8String:dnsCandidates[i]];
+            if (entry && ![dnsList containsObject:entry]) {
+                [dnsList addObject:entry];
+            }
+        }
         if (dnsList.count == 0) {
             [dnsList addObject:@"223.5.5.5"];
             [dnsList addObject:@"8.8.8.8"];
@@ -431,10 +458,161 @@ bool j418_if_configure_up(const char *ifname, const char *ip4, const char *ip6_l
     return true;
 }
 
+static int64_t monotonic_ms(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (int64_t)ts.tv_sec * 1000LL + (int64_t)(ts.tv_nsec / 1000000L);
+}
+
+bool j418_if_ipv6_slaac(const char *ifname, const char *ip6_ll,
+                        char *out_global_ip6, size_t global_cap,
+                        char *out_router_ip6, size_t router_cap,
+                        uint32_t *out_prefix_len,
+                        char *out_dns6_1, size_t dns1_cap,
+                        char *out_dns6_2, size_t dns2_cap,
+                        uint32_t *out_mtu) {
+    if (out_global_ip6 && global_cap) out_global_ip6[0] = '\0';
+    if (out_router_ip6 && router_cap) out_router_ip6[0] = '\0';
+    if (out_prefix_len) *out_prefix_len = 0;
+    if (out_dns6_1 && dns1_cap) out_dns6_1[0] = '\0';
+    if (out_dns6_2 && dns2_cap) out_dns6_2[0] = '\0';
+    if (out_mtu) *out_mtu = 0;
+
+    if (!ifname || !ifname[0] || !ip6_ll || !ip6_ll[0]) return false;
+
+    struct in6_addr ll_addr;
+    if (inet_pton(AF_INET6, ip6_ll, &ll_addr) != 1) return false;
+
+    unsigned int ifidx = if_nametoindex(ifname);
+    if (ifidx == 0) return false;
+
+    int fd = socket(AF_INET6, SOCK_RAW, IPPROTO_ICMPV6);
+    if (fd < 0) return false;
+
+    int hops = 255;
+    (void)setsockopt(fd, IPPROTO_IPV6, IPV6_BOUND_IF, &ifidx, sizeof(ifidx));
+    (void)setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_IF, &ifidx, sizeof(ifidx));
+    (void)setsockopt(fd, IPPROTO_IPV6, IPV6_MULTICAST_HOPS, &hops, sizeof(hops));
+    (void)setsockopt(fd, IPPROTO_IPV6, IPV6_UNICAST_HOPS, &hops, sizeof(hops));
+    // Note: do NOT bind() to the unicast link-local address — on XNU/BSD that filters out
+    // multicast-destined (ff02::1) Router Advertisements from the carrier PGW.
+
+    struct sockaddr_in6 dst = {0};
+    dst.sin6_len = sizeof(dst);
+    dst.sin6_family = AF_INET6;
+    dst.sin6_scope_id = ifidx;
+    (void)inet_pton(AF_INET6, "ff02::2", &dst.sin6_addr);
+
+    // ICMPv6 Router Solicitation: Type=133, Code=0, Checksum=0 (filled by kernel), Reserved=0
+    const uint8_t rs[8] = { 133, 0, 0, 0, 0, 0, 0, 0 };
+    bool found = false;
+
+    for (int attempt = 0; attempt < 4 && !found; attempt++) {
+        (void)sendto(fd, rs, sizeof(rs), 0, (struct sockaddr *)&dst, sizeof(dst));
+        int64_t deadline = monotonic_ms() + 1500;
+        while (!found) {
+            int64_t rem = deadline - monotonic_ms();
+            if (rem <= 0) break;
+            struct pollfd pfd = { .fd = fd, .events = POLLIN };
+            int pr = poll(&pfd, 1, (int)rem);
+            if (pr <= 0) break;
+
+            uint8_t buf[2048];
+            struct sockaddr_in6 from = {0};
+            socklen_t fromlen = sizeof(from);
+            ssize_t n = recvfrom(fd, buf, sizeof(buf), 0, (struct sockaddr *)&from, &fromlen);
+            if (n < 16 || buf[0] != 134 || buf[1] != 0) continue; // ND_ROUTER_ADVERT
+
+            struct in6_addr rtr = from.sin6_addr;
+            if (IN6_IS_ADDR_LINKLOCAL(&rtr)) {
+                rtr.s6_addr[2] = 0;
+                rtr.s6_addr[3] = 0;
+            }
+            if (out_router_ip6 && router_cap) {
+                inet_ntop(AF_INET6, &rtr, out_router_ip6, (socklen_t)router_cap);
+            }
+
+            size_t off = 16;
+            while (off + 2 <= (size_t)n) {
+                uint8_t otype = buf[off];
+                size_t olen = (size_t)buf[off + 1] * 8;
+                if (olen == 0 || off + olen > (size_t)n) break;
+
+                if (otype == 3 && olen >= 32 && !found) { // Prefix Information Option
+                    uint8_t plen = buf[off + 2];
+                    uint8_t pflags = buf[off + 3];
+                    if ((pflags & 0x40) && plen == 64) {
+                        struct in6_addr pfx;
+                        memcpy(&pfx, buf + off + 16, 16);
+                        if (!IN6_IS_ADDR_UNSPECIFIED(&pfx) &&
+                            !IN6_IS_ADDR_LINKLOCAL(&pfx) &&
+                            !IN6_IS_ADDR_MULTICAST(&pfx)) {
+                            // Combine /64 prefix with carrier-assigned 64-bit IID
+                            memcpy(pfx.s6_addr + 8, ll_addr.s6_addr + 8, 8);
+                            if (out_global_ip6 && global_cap &&
+                                inet_ntop(AF_INET6, &pfx, out_global_ip6, (socklen_t)global_cap)) {
+                                if (out_prefix_len) *out_prefix_len = plen;
+                                found = true;
+                            }
+                        }
+                    }
+                } else if (otype == 5 && olen >= 8 && out_mtu) { // MTU Option
+                    uint32_t m = ((uint32_t)buf[off + 4] << 24) |
+                                 ((uint32_t)buf[off + 5] << 16) |
+                                 ((uint32_t)buf[off + 6] << 8) |
+                                 (uint32_t)buf[off + 7];
+                    if (m >= 1280 && m <= 1500) *out_mtu = m;
+                } else if (otype == 25 && olen >= 24) { // RDNSS Option
+                    size_t cnt = (olen - 8) / 16;
+                    for (size_t i = 0; i < cnt; i++) {
+                        struct in6_addr d6;
+                        memcpy(&d6, buf + off + 8 + i * 16, 16);
+                        char ds[INET6_ADDRSTRLEN] = {0};
+                        if (inet_ntop(AF_INET6, &d6, ds, sizeof(ds))) {
+                            if (out_dns6_1 && dns1_cap && !out_dns6_1[0])
+                                strlcpy(out_dns6_1, ds, dns1_cap);
+                            else if (out_dns6_2 && dns2_cap && !out_dns6_2[0] &&
+                                     (!out_dns6_1 || strcmp(out_dns6_1, ds) != 0))
+                                strlcpy(out_dns6_2, ds, dns2_cap);
+                        }
+                    }
+                }
+                off += olen;
+            }
+        }
+    }
+
+    close(fd);
+    return found;
+}
+
+bool j418_if_configure_ipv6_global(const char *ifname, const char *ip6_global,
+                                   uint32_t prefix_len, const char *router_ip6) {
+    (void)router_ip6;
+    if (!ifname || !ifname[0] || !ip6_global || !ip6_global[0]) return false;
+    char plen_buf[16];
+    snprintf(plen_buf, sizeof(plen_buf), "%u", (prefix_len >= 1 && prefix_len <= 128) ? prefix_len : 64);
+
+    char *add_addr[] = {
+        "/sbin/ifconfig", (char *)ifname, "inet6", (char *)ip6_global,
+        "prefixlen", plen_buf, "add", NULL
+    };
+    if (run_tool("/sbin/ifconfig", add_addr) != 0) return false;
+
+    // Install scoped IPv6 default route on pdp_ip0 (unscoped default is managed by configd via SCDynamicStore)
+    char *del_rt6[] = { "/sbin/route", "-n", "delete", "-inet6", "default", "-ifscope", (char *)ifname, NULL };
+    (void)run_tool("/sbin/route", del_rt6);
+    char *add_rt6[] = { "/sbin/route", "-n", "add", "-inet6", "default", "-interface", (char *)ifname, "-ifscope", (char *)ifname, NULL };
+    (void)run_tool("/sbin/route", add_rt6);
+    return true;
+}
+
 bool j418_if_configure_down(const char *ifname) {
     if (!ifname || !ifname[0]) return false;
     char *del_rt[] = { "/sbin/route", "-n", "delete", "-net", "default", "-ifscope", (char *)ifname, NULL };
     (void)run_tool("/sbin/route", del_rt);
+    char *del_rt6[] = { "/sbin/route", "-n", "delete", "-inet6", "default", "-ifscope", (char *)ifname, NULL };
+    (void)run_tool("/sbin/route", del_rt6);
     if_flush_addrs(ifname, NULL);
     char *argv[] = { "/sbin/ifconfig", (char *)ifname, "down", NULL };
     return run_tool("/sbin/ifconfig", argv) == 0;

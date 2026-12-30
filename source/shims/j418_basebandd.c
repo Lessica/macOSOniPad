@@ -369,9 +369,15 @@ static struct {
     bool call_in_flight;
     bool datapath_bound;
     char ip4[64];
+    char ip6_ll[64];
     char ip6[64];
+    char ip6_router[64];
+    uint32_t ip6_prefix_len;
     char dns1[64];
     char dns2[64];
+    char dns6_1[64];
+    char dns6_2[64];
+    uint64_t slaac_gen;
     uint32_t mtu;
     char last_error[128];
     int retry_backoff_sec;
@@ -865,12 +871,18 @@ static void sm_step(void);
 
 static void teardown_data_interface(bool send_stop_call) {
     int cid = gState.active_cid;
+    gState.slaac_gen++;
     gState.datapath_bound = false;
     gState.call_in_flight = false;
     gState.ip4[0] = '\0';
+    gState.ip6_ll[0] = '\0';
     gState.ip6[0] = '\0';
+    gState.ip6_router[0] = '\0';
+    gState.ip6_prefix_len = 0;
     gState.dns1[0] = '\0';
     gState.dns2[0] = '\0';
+    gState.dns6_1[0] = '\0';
+    gState.dns6_2[0] = '\0';
 
     j418_sc_publish_disconnected();
     j418_if_configure_down(J418_CELLULAR_IFNAME);
@@ -903,6 +915,63 @@ static void schedule_retry(const char *reason) {
     say("sm       scheduling reconnect in %ds (%s)", backoff, gState.last_error);
 }
 
+static void start_ipv6_slaac(int cid) {
+    if (!gState.ip6_ll[0]) return;
+    uint64_t gen = ++gState.slaac_gen;
+    char *ll_copy = strdup(gState.ip6_ll);
+    if (!ll_copy) return;
+
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        struct {
+            char g6[64];
+            char rtr6[64];
+            char rdns1[64];
+            char rdns2[64];
+            uint32_t plen;
+            uint32_t ra_mtu;
+            bool ok;
+        } res = {0};
+        res.plen = 64;
+        res.ok = j418_if_ipv6_slaac(J418_CELLULAR_IFNAME, ll_copy,
+                                    res.g6, sizeof(res.g6),
+                                    res.rtr6, sizeof(res.rtr6), &res.plen,
+                                    res.rdns1, sizeof(res.rdns1),
+                                    res.rdns2, sizeof(res.rdns2), &res.ra_mtu);
+        free(ll_copy);
+
+        dispatch_async(gQueue, ^{
+            if (gState.slaac_gen != gen || !gState.datapath_bound ||
+                gState.active_cid != cid || !should_connect()) {
+                return;
+            }
+            if (!res.ok || !res.g6[0]) {
+                say("ipv6     SLAAC did not receive Router Advertisement on %s", J418_CELLULAR_IFNAME);
+                return;
+            }
+            if (!j418_if_configure_ipv6_global(J418_CELLULAR_IFNAME, res.g6, res.plen, res.rtr6)) {
+                say("ipv6     failed to configure global %s/%u on %s", res.g6, res.plen, J418_CELLULAR_IFNAME);
+                return;
+            }
+            strlcpy(gState.ip6, res.g6, sizeof(gState.ip6));
+            strlcpy(gState.ip6_router, res.rtr6[0] ? res.rtr6 : "fe80::1", sizeof(gState.ip6_router));
+            gState.ip6_prefix_len = res.plen ? res.plen : 64;
+            if (res.rdns1[0] && !gState.dns6_1[0]) strlcpy(gState.dns6_1, res.rdns1, sizeof(gState.dns6_1));
+            if (res.rdns2[0] && !gState.dns6_2[0] && strcmp(gState.dns6_1, res.rdns2) != 0)
+                strlcpy(gState.dns6_2, res.rdns2, sizeof(gState.dns6_2));
+
+            j418_sc_publish_connected(gState.ip4,
+                                      gState.ip6, gState.ip6_prefix_len, gState.ip6_router,
+                                      gState.dns1, gState.dns2,
+                                      gState.dns6_1, gState.dns6_2,
+                                      gState.mtu);
+            say("ipv6     CONNECTED global=%s/%u router=%s dns6=%s,%s",
+                gState.ip6, gState.ip6_prefix_len, gState.ip6_router,
+                gState.dns6_1, gState.dns6_2);
+            publish_state_snapshot();
+        });
+    });
+}
+
 static void bind_data_path(int cid) {
     if (!gAriReady || cid < 0) return;
     AriObject *req = calloc(1, sizeof(*req));
@@ -930,14 +999,19 @@ static void bind_data_path(int cid) {
 
             // Critical step: unblock pdp_ip0 in AppleIPAppender before bringing interface UP!
             unblock_pdp_interface(0);
-            j418_if_configure_up(J418_CELLULAR_IFNAME, gState.ip4, gState.ip6, gState.mtu);
-            j418_sc_publish_connected(gState.ip4, gState.ip6, gState.dns1, gState.dns2, gState.mtu);
+            j418_if_configure_up(J418_CELLULAR_IFNAME, gState.ip4, gState.ip6_ll, gState.mtu);
+            j418_sc_publish_connected(gState.ip4,
+                                      NULL, 0, NULL,
+                                      gState.dns1, gState.dns2,
+                                      gState.dns6_1, gState.dns6_2,
+                                      gState.mtu);
             gState.state = STATE_CONNECTED;
-            say("data     CONNECTED on %s ip4=%s ip6=%s dns=%s,%s carrier=%s apn=%s",
-                J418_CELLULAR_IFNAME, gState.ip4, gState.ip6, gState.dns1, gState.dns2,
-                gState.carrier, gState.active_apn);
+            say("data     CONNECTED on %s ip4=%s ip6_ll=%s dns=%s,%s dns6=%s,%s carrier=%s apn=%s",
+                J418_CELLULAR_IFNAME, gState.ip4, gState.ip6_ll, gState.dns1, gState.dns2,
+                gState.dns6_1, gState.dns6_2, gState.carrier, gState.active_apn);
             publish_state_snapshot();
             poll_radio_signal();
+            start_ipv6_slaac(cid);
         } else {
             gState.call_in_flight = false;
             if (should_connect()) {
@@ -1001,7 +1075,7 @@ static void start_data_call(void) {
         if (u == 0 && rval == 0 && cval >= 0 && should_connect()) {
             gState.active_cid = cval;
             // If ActivateStatusInd already arrived before StartDataCallRsp, bind now!
-            if (gState.ip4[0] && !gState.datapath_bound) {
+            if ((gState.ip4[0] || gState.ip6_ll[0]) && !gState.datapath_bound) {
                 bind_data_path(gState.active_cid);
             }
         } else {
@@ -1176,7 +1250,10 @@ static void observeAct(const unsigned char *bytes, unsigned length) {
     if (u == 0 && t5 && act_flag == 0 && t5[0] != 0) {
         // t5[0]=ip_family, t5[1]=IPv4 (network byte order), t5[2..5]=IPv6 link-local
         gState.ip4[0] = '\0';
+        gState.ip6_ll[0] = '\0';
         gState.ip6[0] = '\0';
+        gState.ip6_router[0] = '\0';
+        gState.ip6_prefix_len = 0;
         if (t5[1] != 0) {
             struct in_addr a4;
             memcpy(&a4, &t5[1], 4);
@@ -1185,16 +1262,20 @@ static void observeAct(const unsigned char *bytes, unsigned length) {
         if (t5[2] != 0 || t5[3] != 0 || t5[4] != 0 || t5[5] != 0) {
             struct in6_addr a6;
             memcpy(&a6, &t5[2], 16);
-            inet_ntop(AF_INET6, &a6, gState.ip6, sizeof(gState.ip6));
+            if (inet_ntop(AF_INET6, &a6, gState.ip6_ll, sizeof(gState.ip6_ll))) {
+                strlcpy(gState.ip6, gState.ip6_ll, sizeof(gState.ip6));
+            }
         }
-        // Parse PCO IPv4 DNS servers (count at 0x164, 20-byte records at 0x168: [type:4][addr:16])
+        // Parse PCO IPv4 (etype==1) and IPv6 (etype==2) DNS servers (count at 0x164, 20-byte records at 0x168)
         gState.dns1[0] = '\0';
         gState.dns2[0] = '\0';
+        gState.dns6_1[0] = '\0';
+        gState.dns6_2[0] = '\0';
         if (t22) {
-            uint32_t v4n = 0;
-            memcpy(&v4n, t22 + 0x164, 4);
-            if (v4n > 4) v4n = 4;
-            for (uint32_t i = 0; i < v4n; i++) {
+            uint32_t dn = 0;
+            memcpy(&dn, t22 + 0x164, 4);
+            if (dn > 8) dn = 8;
+            for (uint32_t i = 0; i < dn; i++) {
                 const uint8_t *ent = t22 + 0x168 + i * 20;
                 uint32_t etype = 0;
                 memcpy(&etype, ent, 4);
@@ -1204,13 +1285,23 @@ static void observeAct(const unsigned char *bytes, unsigned length) {
                     char ds[64] = {0};
                     if (inet_ntop(AF_INET, &d4, ds, sizeof(ds))) {
                         if (!gState.dns1[0]) strlcpy(gState.dns1, ds, sizeof(gState.dns1));
-                        else if (!gState.dns2[0]) strlcpy(gState.dns2, ds, sizeof(gState.dns2));
+                        else if (!gState.dns2[0] && strcmp(gState.dns1, ds) != 0)
+                            strlcpy(gState.dns2, ds, sizeof(gState.dns2));
+                    }
+                } else if (etype == 2) {
+                    struct in6_addr d6;
+                    memcpy(&d6, ent + 4, 16);
+                    char ds[INET6_ADDRSTRLEN] = {0};
+                    if (inet_ntop(AF_INET6, &d6, ds, sizeof(ds))) {
+                        if (!gState.dns6_1[0]) strlcpy(gState.dns6_1, ds, sizeof(gState.dns6_1));
+                        else if (!gState.dns6_2[0] && strcmp(gState.dns6_1, ds) != 0)
+                            strlcpy(gState.dns6_2, ds, sizeof(gState.dns6_2));
                     }
                 }
             }
         }
-        say("pdp_act  parsed cid=%d ip4=%s ip6=%s dns=%s,%s",
-            cid, gState.ip4, gState.ip6, gState.dns1, gState.dns2);
+        say("pdp_act  parsed cid=%d ip4=%s ip6_ll=%s dns=%s,%s dns6=%s,%s",
+            cid, gState.ip4, gState.ip6_ll, gState.dns1, gState.dns2, gState.dns6_1, gState.dns6_2);
 
         if (cid >= 0 && should_connect()) {
             gState.active_cid = cid;
@@ -1218,9 +1309,14 @@ static void observeAct(const unsigned char *bytes, unsigned length) {
                 bind_data_path(cid);
             } else {
                 // Address refreshed on active call
-                j418_if_configure_up(J418_CELLULAR_IFNAME, gState.ip4, gState.ip6, gState.mtu ? gState.mtu : 1400);
-                j418_sc_publish_connected(gState.ip4, gState.ip6, gState.dns1, gState.dns2, gState.mtu);
+                j418_if_configure_up(J418_CELLULAR_IFNAME, gState.ip4, gState.ip6_ll, gState.mtu ? gState.mtu : 1400);
+                j418_sc_publish_connected(gState.ip4,
+                                          NULL, 0, NULL,
+                                          gState.dns1, gState.dns2,
+                                          gState.dns6_1, gState.dns6_2,
+                                          gState.mtu);
                 publish_state_snapshot();
+                start_ipv6_slaac(cid);
             }
         }
     } else if (u == 0 && act_flag != 0 && cid >= 0 && cid == gState.active_cid) {

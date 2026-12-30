@@ -51,14 +51,25 @@ bool j418_config_save(const J418CellularConfig *cfg);
 bool j418_sc_init(dispatch_queue_t queue, J418ServiceActiveCallback on_active_changed, bool *out_initial_active);
 bool j418_sc_is_service_active(void);
 void j418_sc_set_service_active(bool active);
-void j418_sc_publish_connected(const char *ip4, const char *ip6_ll,
+void j418_sc_publish_connected(const char *ip4,
+                               const char *ip6_global, uint32_t ip6_prefix_len, const char *ip6_router,
                                const char *dns1, const char *dns2,
+                               const char *dns6_1, const char *dns6_2,
                                uint32_t mtu);
 void j418_sc_publish_disconnected(void);
 void j418_sc_cleanup(void);
 
 // BSD interface configuration & counters for pdp_ip0
 bool j418_if_configure_up(const char *ifname, const char *ip4, const char *ip6_ll, uint32_t mtu);
+bool j418_if_ipv6_slaac(const char *ifname, const char *ip6_ll,
+                        char *out_global_ip6, size_t global_cap,
+                        char *out_router_ip6, size_t router_cap,
+                        uint32_t *out_prefix_len,
+                        char *out_dns6_1, size_t dns1_cap,
+                        char *out_dns6_2, size_t dns2_cap,
+                        uint32_t *out_mtu);
+bool j418_if_configure_ipv6_global(const char *ifname, const char *ip6_global,
+                                   uint32_t prefix_len, const char *router_ip6);
 bool j418_if_configure_down(const char *ifname);
 bool j418_if_get_stats(const char *ifname, J418IfStats *out);
 
